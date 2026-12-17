@@ -928,6 +928,7 @@ impl OwbmApp {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.config_filter)
+                    .id(egui::Id::new("owbm_config_search"))
                     .hint_text("搜索 prompt / 符号…   /")
                     .desired_width(340.0),
             );
@@ -1372,6 +1373,62 @@ impl OwbmApp {
             self.do_switch(&id, Some(dec));
         }
     }
+    fn handle_config_keys(&mut self, ctx: &egui::Context) {
+        if self.view != View::Config {
+            return;
+        }
+        let focused = ctx.memory(|m| m.focused()).is_some();
+        let (slash, space, enter, backspace, ctrl_s) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::Slash),
+                i.key_pressed(egui::Key::Space),
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Backspace),
+                i.modifiers.command && i.key_pressed(egui::Key::S),
+            )
+        });
+        if ctrl_s {
+            self.save_archive();
+            return;
+        }
+        if focused {
+            return;
+        }
+        if slash {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new("owbm_config_search")));
+            return;
+        }
+        if backspace && !self.cfg_menu_path.is_empty() {
+            self.cfg_menu_path.pop();
+            self.cfg_selected = None;
+            return;
+        }
+        if enter {
+            if let Some(i) = self.cfg_selected {
+                if let Some(it) = self.kconfig.get(i).cloned() {
+                    self.cfg_menu_path = it.path;
+                    self.cfg_selected = None;
+                }
+            }
+            return;
+        }
+        if space {
+            if let Some(i) = self.cfg_selected {
+                if let Some(it) = self.kconfig.get(i).cloned() {
+                    let cur = self.config_values.get(&it.symbol).cloned().unwrap_or_default();
+                    let next = if it.kind == "bool" {
+                        if cur == "y" { "n" } else { "y" }
+                    } else if it.kind == "tristate" {
+                        match cur.as_str() { "y" => "n", "m" => "y", _ => "m" }
+                    } else {
+                        return;
+                    };
+                    self.kconfig_set(i, next);
+                }
+            }
+        }
+    }
+
 }
 
 impl eframe::App for OwbmApp {
@@ -1380,6 +1437,7 @@ impl eframe::App for OwbmApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.drain_msgs(ctx);
+        self.handle_config_keys(ctx);
         self.header(ctx);
         self.sidebar(ctx);
         let view = self.view;
