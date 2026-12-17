@@ -88,3 +88,8 @@ meta.json 字段：schema、id、started_at、started_epoch、ended_at、ended_e
 ## 修订（2026-12-17）：改用 WSLg 桌面 GUI
 
 用户要求「不要使用网页，而是使用 WSLg 的桌面 API」。owbm gui 不再起 HTTP server，也不再提供 HTML 页面；改为 Python 3 + PyGObject GTK3 写的原生窗口（通过 WSLg 的 X11/Wayland 显示），由 owbm gui 调用 scripts/owbm/gui.py 启动。功能不变（概览 / Target / 配置 / 构建 / 日志 / 软件包）。原 gui.rs 的 HTTP server 与 web/index.html 已删除；原 Rust 侧配置解析测试移到 scripts/owbm/test_gui.py。
+
+
+## 修订（2026-12-17 第二次）：Rust eframe/egui 原生界面
+
+用户要求“优化界面，可以使用 rust 的图形库等，制作美观的 UI”。GUI 从 Python GTK3 改为 Rust eframe 0.32.3 + egui 0.32.3（glow 渲染，WSLg X11）。owbm gui 直接启动进程内 egui 窗口，不再依赖 python3/PyGObject，gui.py/test_gui.py 已删除，配置解析测试移回 gui.rs。深色主题 + 左侧导航 + 卡片概览。启动时移除 WAYLAND_DISPLAY 强制 WSLg X11（WSLg Wayland 下 glutin 无 GL config）。

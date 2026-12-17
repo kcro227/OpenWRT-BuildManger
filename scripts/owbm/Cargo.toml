@@ -14,3 +14,4 @@ clap = { version = "=4.5.32", features = ["derive"] }
 nix = { version = "0.28", features = ["signal", "process"] }
 anyhow = "1.0"
 thiserror = "1.0"
+eframe = { version = "0.32.3", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }

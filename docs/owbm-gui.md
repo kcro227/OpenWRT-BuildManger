@@ -8,20 +8,23 @@
 - meta.json 记录 argv、owbm/owrt target、dirty_before、.config sha256、源码 git branch/HEAD/dirty 数、退出码、耗时等调试信息。
 - 已有 owbm build 进程时，owbm build 会拒绝再启动一个（避免并发互踩）。
 
-## 桌面 GUI（WSLg）
+## 桌面 GUI（WSLg，Rust eframe/egui）
 
     cd /home/ikun/openwrt
-    ./owbm gui        # 打开 WSLg 的 GTK3 原生窗口
+    ./owbm gui        # 打开 WSLg 的 egui 原生窗口
     owd gui           # 等价入口
 
-依赖：python3 + PyGObject（python3-gi、gir1.2-gtk-3.0）。本机已通过 apt 安装。
-窗口走 WSLg 的 DISPLAY=:0 / WAYLAND_DISPLAY=wayland-0，不需要浏览器、不起 HTTP 服务。
+GUI 由 Rust 的 eframe 0.32 + egui 0.32 实现（glow/OpenGL 渲染），编进 owbm 二进制，不需要 python3。
+启动时自动去掉 WAYLAND_DISPLAY 走 WSLg 的 X11（WSLg Wayland 下 glutin 找不到 GL config）。
+中文字体用 /usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf。
 
-页签：概览 / Target / 配置 / 构建 / 日志 / 软件包。
+页签（左侧导航）：概览 / Target / 配置 / 构建 / 日志 / 软件包。
 
-- 概览：状态卡片（owbm target、OpenWrt target、dirty、固件、git）+ 配置/编译/拉取更新源码/保存存档按钮。
-- Target：OpenWrt target 列表（当前/有存档标记）、切换（dirty 时弹保存/丢弃/取消）、切换并载入存档、保存存档。
+- 概览：卡片式状态（owbm target、OpenWrt target、dirty、固件、git、源码目录）+ 配置/编译/拉取更新源码/保存存档按钮。
+- Target：OpenWrt target 列表（当前/有存档标记）、切换（dirty 时弹保存/丢弃/取消）、载入存档、保存存档。
 - 配置：搜索 CONFIG_ 项，y/m/n 切换或改值写回 srcs/<owbm>/.config，再点「保存到存档」。
 - 构建：填 make 参数（默认 -j<nproc> V=s），开始/停止，实时看输出。
 - 日志：浏览历史 build.log 与 meta。
 - 软件包：查看/编辑当前 target 的 packagelist.txt，执行 sync 检查。
+
+自检：OWBM_GUI_SELFTEST=1 ./owbm gui 会在 1.2 秒后自动关闭窗口，退出码 0。
