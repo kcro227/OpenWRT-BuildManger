@@ -45,6 +45,7 @@ pub struct BuildMeta {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct BuildRun {
     pub id: String,
     pub dir: PathBuf,
