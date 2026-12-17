@@ -13,7 +13,7 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import GLib, Gtk, Pango  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
 
 def config_key_of(line):
@@ -485,7 +485,7 @@ class OwbmGui(Gtk.Window):
         self.build_view = Gtk.TextView()
         self.build_view.set_editable(False)
         self.build_view.set_cursor_visible(False)
-        self.build_view.modify_font(Pango.FontDescription("monospace"))
+        self.build_view.set_monospace(True)
         sw = Gtk.ScrolledWindow()
         sw.set_vexpand(True)
         sw.add(self.build_view)
@@ -574,7 +574,7 @@ class OwbmGui(Gtk.Window):
 
         self.log_text = Gtk.TextView()
         self.log_text.set_editable(False)
-        self.log_text.modify_font(Pango.FontDescription("monospace"))
+        self.log_text.set_monospace(True)
         sw2 = Gtk.ScrolledWindow()
         sw2.set_vexpand(True)
         sw2.add(self.log_text)
@@ -630,7 +630,7 @@ class OwbmGui(Gtk.Window):
         self.pkg_path_label.set_selectable(True)
         box.pack_start(self.pkg_path_label, False, False, 0)
         self.pkg_view = Gtk.TextView()
-        self.pkg_view.modify_font(Pango.FontDescription("monospace"))
+        self.pkg_view.set_monospace(True)
         sw = Gtk.ScrolledWindow()
         sw.set_vexpand(True)
         sw.add(self.pkg_view)
@@ -711,7 +711,7 @@ class OwbmGui(Gtk.Window):
 
 def main():
     argv = sys.argv[1:]
-    self_test = "--self-test" in argv
+    self_test = "--self-test" in argv or os.environ.get("OWBM_GUI_SELFTEST") == "1"
     argv = [a for a in argv if a != "--self-test"]
     root = Path(argv[0]).resolve() if argv else Path.cwd().resolve()
     if not (root / "owbm").is_file():
