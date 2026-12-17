@@ -807,7 +807,17 @@ impl OwbmApp {
                 .map(|(i, _)| i)
                 .take(400)
                 .collect();
-            ui.label(egui::RichText::new(format!("搜索结果: {} 条", hits.len())).color(c_muted()));
+            let total_hits = self
+                .kconfig
+                .iter()
+                .filter(|it| {
+                    it.prompt.to_lowercase().contains(&q) || it.symbol.to_lowercase().contains(&q)
+                })
+                .count();
+            ui.label(
+                egui::RichText::new(format!("搜索结果: {} 条（显示 {} 条）", total_hits, hits.len()))
+                    .color(c_muted()),
+            );
             let rows: Vec<(usize, KItem, String)> = hits
                 .iter()
                 .map(|&i| {
@@ -988,6 +998,7 @@ impl OwbmApp {
                     });
                 }
                 if ui.button("在菜单中定位").clicked() {
+                    self.config_filter.clear();
                     self.cfg_menu_path = item.path.clone();
                     self.cfg_selected = Some(i);
                 }
