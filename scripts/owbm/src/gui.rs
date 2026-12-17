@@ -97,6 +97,7 @@ struct OwbmApp {
     config_filter: String,
     cfg_only_modified: bool,
     cfg_only_enabled: bool,
+    cfg_baseline: HashMap<String, String>,
     kconfig: Vec<KItem>,
     kmenus: Vec<KMenuInfo>,
     kconfig_loaded: bool,
@@ -170,6 +171,7 @@ impl OwbmApp {
             config_filter: String::new(),
             cfg_only_modified: false,
             cfg_only_enabled: false,
+            cfg_baseline: HashMap::new(),
             kconfig: Vec::new(),
             kmenus: Vec::new(),
             kconfig_loaded: false,
@@ -218,6 +220,7 @@ impl OwbmApp {
     }
 
     fn reload_all(&mut self) {
+        self.cfg_baseline.clear();
         self.reload_status();
         self.reload_targets();
         self.reload_config();
@@ -271,10 +274,38 @@ impl OwbmApp {
                     .map(|k| (k.to_string(), e.value.clone()))
             })
             .collect();
+        if self.cfg_baseline.is_empty() {
+            self.cfg_baseline = self.config_values.clone();
+        }
         if !self.kconfig_loaded {
             self.load_kconfig();
         }
         self.refresh_kconfig_visibility();
+    }
+
+    fn cfg_row_passes(&self, i: usize, it: &KItem) -> bool {
+        if !self.kconfig_visible.get(i).copied().unwrap_or(true) {
+            return false;
+        }
+        let v = self.config_values.get(&it.symbol).map(String::as_str).unwrap_or("n");
+        if self.cfg_only_enabled {
+            let enabled = if it.kind == "bool" || it.kind == "tristate" {
+                matches!(v, "y" | "m")
+            } else {
+                !v.is_empty()
+            };
+            if !enabled {
+                return false;
+            }
+        }
+        if self.cfg_only_modified {
+            if let Some(b) = self.cfg_baseline.get(&it.symbol) {
+                if b == v { return false; }
+            } else {
+                return false;
+            }
+        }
+        true
     }
 
     fn refresh_kconfig_visibility(&mut self) {
@@ -989,14 +1020,8 @@ impl OwbmApp {
                                             .iter()
                                             .enumerate()
                                             .filter(|(i, it)| {
-                                                self.kconfig_visible.get(*i).copied().unwrap_or(true)
+                                                self.cfg_row_passes(*i, it)
                                                     && it.path == self.cfg_menu_path
-                                                    && (!self.cfg_only_enabled
-                                                        || ((it.kind != "bool" && it.kind != "tristate")
-                                                            || matches!(
-                                                                self.config_values.get(&it.symbol).map(String::as_str).unwrap_or("n"),
-                                                                "y" | "m"
-                                                            )))
                                             })
                                             .map(|(i, _)| i)
                                             .collect();
@@ -1061,7 +1086,7 @@ impl OwbmApp {
                                             .iter()
                                             .enumerate()
                                             .filter(|(i, it)| {
-                                                self.kconfig_visible.get(*i).copied().unwrap_or(true)
+                                                self.cfg_row_passes(*i, it)
                                                     && (it.prompt.to_lowercase().contains(&q)
                                                         || it.symbol.to_lowercase().contains(&q))
                                             })
@@ -1071,7 +1096,7 @@ impl OwbmApp {
                                             .iter()
                                             .enumerate()
                                             .filter(|(i, it)| {
-                                                self.kconfig_visible.get(*i).copied().unwrap_or(true)
+                                                self.cfg_row_passes(*i, it)
                                                     && (it.prompt.to_lowercase().contains(&q)
                                                         || it.symbol.to_lowercase().contains(&q))
                                             })
