@@ -1,4 +1,4 @@
-# owbm 构建日志与 GUI 使用说明
+# owbm 构建日志与 WSLg 桌面界面 使用说明
 
 ## 构建日志
 
@@ -8,19 +8,20 @@
 - meta.json 记录 argv、owbm/owrt target、dirty_before、.config sha256、源码 git branch/HEAD/dirty 数、退出码、耗时等调试信息。
 - 已有 owbm build 进程时，owbm build 会拒绝再启动一个（避免并发互踩）。
 
-## GUI
+## 桌面 GUI（WSLg）
 
     cd /home/ikun/openwrt
-    ./owbm gui              # 默认 127.0.0.1:8787
-    ./owbm gui --port 8788
-    owd gui                 # 等价入口
+    ./owbm gui        # 打开 WSLg 的 GTK3 原生窗口
+    owd gui           # 等价入口
 
-浏览器打开终端输出的地址（Windows 浏览器可直接访问 localhost）。
+依赖：python3 + PyGObject（python3-gi、gir1.2-gtk-3.0）。本机已通过 apt 安装。
+窗口走 WSLg 的 DISPLAY=:0 / WAYLAND_DISPLAY=wayland-0，不需要浏览器、不起 HTTP 服务。
 
-功能页签：概览 / Target / 配置 / 构建 / 日志 / 软件包。
+页签：概览 / Target / 配置 / 构建 / 日志 / 软件包。
 
-- Target：OpenWrt target 列表（当前/有存档标记）、切换（dirty 时询问保存/丢弃/取消）、载入存档、保存存档。
-- 配置：搜索 CONFIG_ 项，y/m/n 切换或改值；改动写回 srcs/<owbm>/.config，点「保存到存档」落盘。
-- 构建：填 make 参数（默认 -j<nproc> V=s），启动/停止，实时看日志。
+- 概览：状态卡片（owbm target、OpenWrt target、dirty、固件、git）+ 配置/编译/拉取更新源码/保存存档按钮。
+- Target：OpenWrt target 列表（当前/有存档标记）、切换（dirty 时弹保存/丢弃/取消）、切换并载入存档、保存存档。
+- 配置：搜索 CONFIG_ 项，y/m/n 切换或改值写回 srcs/<owbm>/.config，再点「保存到存档」。
+- 构建：填 make 参数（默认 -j<nproc> V=s），开始/停止，实时看输出。
 - 日志：浏览历史 build.log 与 meta。
 - 软件包：查看/编辑当前 target 的 packagelist.txt，执行 sync 检查。

@@ -83,3 +83,8 @@ meta.json 字段：schema、id、started_at、started_epoch、ended_at、ended_e
 - cargo test 全绿；cargo build --release；./owbm --help 出现 gui/logs。
 - 冒烟：./owbm status --format json 前后一致；启动 gui 于临时端口，curl /api/overview、/api/config；不触发真实 build。
 - 改 .config 的单元测试用临时目录，不动真实文件。
+
+
+## 修订（2026-12-17）：改用 WSLg 桌面 GUI
+
+用户要求「不要使用网页，而是使用 WSLg 的桌面 API」。owbm gui 不再起 HTTP server，也不再提供 HTML 页面；改为 Python 3 + PyGObject GTK3 写的原生窗口（通过 WSLg 的 X11/Wayland 显示），由 owbm gui 调用 scripts/owbm/gui.py 启动。功能不变（概览 / Target / 配置 / 构建 / 日志 / 软件包）。原 gui.rs 的 HTTP server 与 web/index.html 已删除；原 Rust 侧配置解析测试移到 scripts/owbm/test_gui.py。
