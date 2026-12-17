@@ -157,20 +157,55 @@ pub fn run_command(cmd: &str) -> Result<()> {
 }
 
 pub fn build() -> Result<()> {
-    let target = get_current_target()?;
     let root = std::env::current_dir().context("无法获取当前工作目录")?;
-    if let Some(t) = crate::config::get_current_owrt_target()? {
-        let arc = crate::owrt::archive_config(&root.join(crate::app::TARGETS_DIR), &target, &t);
+    let target = get_current_target()?;
+
+    if let Some(active) = crate::build_log::find_active_build(&root, std::process::id() as i32) {
+        anyhow::bail!("已有构建在运行（pid {}）：{}", active.pid, active.cmdline);
+    }
+
+    let argv: Vec<String> = std::env::args().collect();
+    let extra_args: Vec<String> = argv.iter().skip(2).cloned().collect();
+    let owrt = crate::config::get_current_owrt_target()?;
+    let owrt_id = owrt.as_ref().map(|t| t.id()).unwrap_or_default();
+
+    let mut run = crate::build_log::start_build_run(&root, &target, &owrt_id, argv)?;
+    println!("{}", format!("构建日志: {}", run.log_path.display()).cyan());
+
+    if let Some(t) = &owrt {
+        let arc = crate::owrt::archive_config(&root.join(crate::app::TARGETS_DIR), &target, t);
         let src = root.join(crate::app::SRCS_DIR).join(&target).join(crate::app::CONFIG_FILE);
         if crate::owrt::is_dirty(&src, &arc)? {
-            eprintln!(
-                "{}",
-                format!("警告：当前 .config 与 {} 的存档不一致，本次编译用的不是存档版本", t.id()).yellow()
-            );
+            let msg = format!("警告：当前 .config 与 {} 的存档不一致，本次编译用的不是存档版本", t.id());
+            eprintln!("{}", msg.yellow());
+            crate::build_log::append_log_line(&run.log_path, &format!("# {}", msg));
         }
     }
-    let args: Vec<String> = env::args().collect();
-    let extra_args: Vec<String> = args.iter().skip(2).cloned().collect();
-    run_make(&target, &extra_args)?;
+
+    let mut cmd = std::process::Command::new("make");
+    cmd.arg("-C").arg(Path::new(crate::app::SRCS_DIR).join(&target)).args(&extra_args);
+    println!("{}", format!("执行命令: {:?}", cmd).cyan());
+
+    let outcome = crate::build_log::run_logged_command(&mut cmd, &run.log_path);
+    let outcome = match outcome {
+        Ok(o) => o,
+        Err(e) => {
+            crate::build_log::finish_build_run(&mut run, None);
+            return Err(e.context(format!("构建启动失败，日志: {}", run.log_path.display())));
+        }
+    };
+    let meta = crate::build_log::finish_build_run(&mut run, Some(&outcome));
+    println!("{}", format!("构建日志: {}", run.log_path.display()).cyan());
+
+    if !meta.success {
+        if meta.interrupted {
+            anyhow::bail!("make 命令被中断（日志: {}）", run.log_path.display());
+        }
+        anyhow::bail!(
+            "make 命令执行失败（退出码 {:?}，日志: {}）",
+            meta.exit_code,
+            run.log_path.display()
+        );
+    }
     Ok(())
 }

@@ -41,6 +41,7 @@ enum Command {
     Package(PackageArgs),
     Sync,
     Status(StatusArgs),
+    Logs(LogsArgs),
     Build(BuildArgs),
     Custom(CustomArgs),
     #[command(visible_alias = "exec", alias = "command")]
@@ -109,6 +110,14 @@ enum TargetAction {
 struct StatusArgs {
     #[arg(long, default_value = "human")]
     format: String,
+}
+
+#[derive(Args, Debug)]
+struct LogsArgs {
+    #[arg(long, default_value_t = 10)]
+    limit: usize,
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -223,6 +232,7 @@ pub fn run() {
             };
             exit_on_error(crate::status::status(fmt))
         }
+        Command::Logs(args) => exit_on_error(crate::build_log::print_logs(args.limit, args.json)),
         Command::Build(_) => exit_on_error(crate::build::build()),
         Command::Custom(args) => exit_on_error(crate::build::run_custom_script(&args.name, &args.extra_args)),
         Command::Run(args) => exit_on_error(crate::build::run_command(&args.cmd)),
