@@ -84,6 +84,7 @@ cmd_status() {
 }
 
 cmd_owbm() { cd "$ROOT" || die "进不去 $ROOT"; ./owbm "$@"; }
+cmd_gui() { cmd_owbm gui "$@"; }
 
 cmd_build() {
   local sd; sd="$(src_dir)"
@@ -200,6 +201,7 @@ owd — OpenWrt 日常开发助手
 
   status                环境总览（目标/源码/产物/磁盘/路由器）
   owbm <args...>        透传 owbm（list/select/build/target/package/sync/custom/run）
+  gui [--port N]        启动 owbm 网页管理台（同 owbm gui）
   build [make 参数]     全量构建当前目标（-j$(nproc)）
   pkg <包名> [参数]     单包编译，自动定位 package/ 或 feeds/ 下的路径
   syncpkg <包名> [子目录]  把 packages/<包名> 覆盖同步进源码树的 package/custom
@@ -217,6 +219,7 @@ main() {
   case "$cmd" in
     status) cmd_status "$@" ;;
     owbm)   cmd_owbm "$@" ;;
+    gui)    cmd_gui "$@" ;;
     build)  cmd_build "$@" ;;
     pkg)    cmd_pkg "$@" ;;
     syncpkg) cmd_syncpkg "$@" ;;
