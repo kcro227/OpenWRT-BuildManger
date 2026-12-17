@@ -777,13 +777,15 @@ impl OwbmApp {
     }
 
     fn page_config(&mut self, ui: &mut egui::Ui) {
-        page_header(ui, "配置 .config", "menuconfig 风格 · Kconfig 菜单树");
         let dirty = self.fields.get("dirty").map(|v| v == "true").unwrap_or(true);
         ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("配置 .config").size(22.0).strong().color(c_text()));
+            ui.label(egui::RichText::new("menuconfig 风格").size(12.0).color(c_muted()));
+            ui.add_space(14.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.config_filter)
-                    .hint_text("搜索配置项（prompt / 符号）")
-                    .desired_width(380.0),
+                    .hint_text("搜索 prompt / 符号")
+                    .desired_width(300.0),
             );
             if ui.button("保存到存档").clicked() {
                 self.save_archive();
@@ -806,23 +808,114 @@ impl OwbmApp {
         }
         ui.label(
             egui::RichText::new(format!(
-                "Kconfig 项 {} 条 / 原始 .config 项 {} 条",
+                "Kconfig 项 {} 条 / 原始 .config 项 {} 条  ·  点击 [x]/<*> 切换，点菜单名进入，选中条目看下方详情",
                 self.kconfig.len(),
                 self.config_entries.len()
             ))
             .color(c_muted())
             .size(12.0),
         );
-        ui.add_space(6.0);
+        ui.add_space(4.0);
 
         let q = self.config_filter.trim().to_lowercase();
         let mut new_selected: Option<usize> = None;
         let mut set_action: Option<(usize, String)> = None;
         let mut open_child: Option<String> = None;
-        let mut new_root: Option<String> = None;
         let mut new_len: Option<usize> = None;
 
-        if !q.is_empty() {
+        if q.is_empty() {
+            let path = self.cfg_menu_path.clone();
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("位置:").size(12.0).color(c_muted()));
+                if ui.button("根目录").clicked() {
+                    new_len = Some(0);
+                }
+                for (i, seg) in path.iter().enumerate() {
+                    ui.label(egui::RichText::new("›").color(c_muted()));
+                    if ui.button(seg).clicked() {
+                        new_len = Some(i + 1);
+                    }
+                }
+                if !path.is_empty() && ui.button("上一级").clicked() {
+                    new_len = Some(path.len() - 1);
+                }
+            });
+            if let Some(n) = new_len {
+                self.cfg_menu_path.truncate(n);
+            }
+        }
+
+        let detail_h = 170.0;
+        let list_h = (ui.available_height() - detail_h - 12.0).max(160.0);
+
+        if q.is_empty() {
+            let mut children: BTreeMap<String, usize> = BTreeMap::new();
+            let len = self.cfg_menu_path.len();
+            for it in &self.kconfig {
+                if it.path.len() > len && it.path[..len] == self.cfg_menu_path[..] {
+                    *children.entry(it.path[len].clone()).or_insert(0) += 1;
+                }
+            }
+            let here: Vec<usize> = self
+                .kconfig
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| it.path == self.cfg_menu_path)
+                .map(|(i, _)| i)
+                .collect();
+            let rows: Vec<(usize, KItem, String)> = here
+                .iter()
+                .map(|&i| {
+                    let it = self.kconfig[i].clone();
+                    let v = self.config_values.get(&it.symbol).cloned().unwrap_or_else(|| {
+                        if it.kind == "bool" || it.kind == "tristate" {
+                            "n".to_string()
+                        } else {
+                            String::new()
+                        }
+                    });
+                    (i, it, v)
+                })
+                .collect();
+            egui::ScrollArea::vertical()
+                .max_height(list_h)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (name, n) in &children {
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 30.0],
+                                egui::Button::new(
+                                    egui::RichText::new(format!("›  {}      ({} 项)", name, n))
+                                        .size(14.0)
+                                        .color(c_accent()),
+                                ),
+                            )
+                            .clicked()
+                        {
+                            open_child = Some(name.clone());
+                        }
+                    }
+                    if !children.is_empty() {
+                        ui.separator();
+                    }
+                    if rows.is_empty() && children.is_empty() {
+                        ui.label(egui::RichText::new("这个菜单下没有可配置项").color(c_muted()));
+                    }
+                    for (i, it, v) in &rows {
+                        let selected = self.cfg_selected == Some(*i);
+                        let mut picked: Option<usize> = None;
+                        let mut setv: Option<String> = None;
+                        kconfig_row(ui, *i, it, v, selected, &mut picked, &mut setv);
+                        if picked.is_some() {
+                            new_selected = Some(*i);
+                        }
+                        if let Some(s) = setv {
+                            set_action = Some((*i, s));
+                        }
+                    }
+                });
+        } else {
             let total_hits = self
                 .kconfig
                 .iter()
@@ -848,12 +941,18 @@ impl OwbmApp {
                 .iter()
                 .map(|&i| {
                     let it = self.kconfig[i].clone();
-                    let v = self.config_values.get(&it.symbol).cloned().unwrap_or_default();
+                    let v = self.config_values.get(&it.symbol).cloned().unwrap_or_else(|| {
+                        if it.kind == "bool" || it.kind == "tristate" {
+                            "n".to_string()
+                        } else {
+                            String::new()
+                        }
+                    });
                     (i, it, v)
                 })
                 .collect();
             egui::ScrollArea::vertical()
-                .max_height(360.0)
+                .max_height(list_h)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for (i, it, v) in &rows {
@@ -874,142 +973,11 @@ impl OwbmApp {
                         );
                     }
                 });
-        } else {
-            let mut top_menus: BTreeMap<String, usize> = BTreeMap::new();
-            for it in &self.kconfig {
-                if let Some(first) = it.path.first() {
-                    *top_menus.entry(first.clone()).or_insert(0) += 1;
-                }
-            }
-            let body_h = (ui.available_height() - 4.0).max(300.0);
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(240.0, body_h),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        egui::Frame::NONE
-                            .fill(c_sidebar())
-                            .stroke(egui::Stroke::new(1.0, c_border()))
-                            .corner_radius(10)
-                            .inner_margin(egui::Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.set_min_height(body_h - 16.0);
-                                ui.label(
-                                    egui::RichText::new("配置分类").size(11.0).color(c_muted()),
-                                );
-                                ui.add_space(2.0);
-                                egui::ScrollArea::vertical()
-                                    .id_salt("cfg-menu-list")
-                                    .show(ui, |ui| {
-                                        for (name, n) in &top_menus {
-                                            let selected = self
-                                                .cfg_menu_path
-                                                .first()
-                                                .map(|s| s == name)
-                                                .unwrap_or(false);
-                                            if ui
-                                                .add_sized(
-                                                    [222.0, 28.0],
-                                                    egui::Button::selectable(
-                                                        selected,
-                                                        egui::RichText::new(format!(
-                                                            "{}  ({})",
-                                                            name, n
-                                                        ))
-                                                        .size(13.0),
-                                                    ),
-                                                )
-                                                .clicked()
-                                            {
-                                                new_root = Some(name.clone());
-                                            }
-                                        }
-                                    });
-                            });
-                    },
-                );
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    let path = self.cfg_menu_path.clone();
-                    ui.horizontal(|ui| {
-                        if !path.is_empty() && ui.button("上一级").clicked() {
-                            new_len = Some(path.len() - 1);
-                        }
-                        if ui.button("根目录").clicked() {
-                            new_len = Some(0);
-                        }
-                        for (i, seg) in path.iter().enumerate() {
-                            ui.label(egui::RichText::new("›").color(c_muted()));
-                            if ui.button(seg).clicked() {
-                                new_len = Some(i + 1);
-                            }
-                        }
-                    });
-                    if let Some(n) = new_len {
-                        self.cfg_menu_path.truncate(n);
-                    }
-                    let len = self.cfg_menu_path.len();
-                    let mut children: BTreeMap<String, usize> = BTreeMap::new();
-                    for it in &self.kconfig {
-                        if it.path.len() > len && it.path[..len] == self.cfg_menu_path[..] {
-                            *children.entry(it.path[len].clone()).or_insert(0) += 1;
-                        }
-                    }
-                    if !children.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new("子菜单:").color(c_muted()));
-                            for (name, n) in &children {
-                                if ui.button(format!("{} ({})", name, n)).clicked() {
-                                    open_child = Some(name.clone());
-                                }
-                            }
-                        });
-                    }
-                    let here: Vec<usize> = self
-                        .kconfig
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, it)| it.path == self.cfg_menu_path)
-                        .map(|(i, _)| i)
-                        .collect();
-                    if here.is_empty() && children.is_empty() {
-                        ui.label(egui::RichText::new("这个菜单下没有可配置项").color(c_muted()));
-                    }
-                    let rows: Vec<(usize, KItem, String)> = here
-                        .iter()
-                        .map(|&i| {
-                            let it = self.kconfig[i].clone();
-                            let v = self.config_values.get(&it.symbol).cloned().unwrap_or_default();
-                            (i, it, v)
-                        })
-                        .collect();
-                    egui::ScrollArea::vertical()
-                        .max_height(260.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            for (i, it, v) in &rows {
-                                let selected = self.cfg_selected == Some(*i);
-                                let mut picked: Option<usize> = None;
-                                let mut setv: Option<String> = None;
-                                kconfig_row(ui, *i, it, v, selected, &mut picked, &mut setv);
-                                if picked.is_some() {
-                                    new_selected = Some(*i);
-                                }
-                                if let Some(s) = setv {
-                                    set_action = Some((*i, s));
-                                }
-                            }
-                        });
-                });
-            });
         }
 
-        if let Some(name) = new_root {
-            self.cfg_menu_path = vec![name];
-            self.cfg_selected = None;
-        }
         if let Some(name) = open_child {
             self.cfg_menu_path.push(name);
+            self.cfg_selected = None;
         }
         if let Some(i) = new_selected {
             self.cfg_selected = Some(i);
@@ -1026,68 +994,72 @@ impl OwbmApp {
             self.kconfig_set(i, &v);
         }
 
-        if let Some(i) = self.cfg_selected {
-            if i < self.kconfig.len() {
-                let item = self.kconfig[i].clone();
-                let value = self.config_values.get(&item.symbol).cloned().unwrap_or_default();
-                ui.separator();
-                ui.label(egui::RichText::new(&item.prompt).size(17.0).strong().color(c_text()));
-                ui.label(
-                    egui::RichText::new(format!(
-                        "CONFIG_{} · {} · 当前值: {}",
-                        item.symbol, item.kind, value
-                    ))
-                    .monospace()
-                    .size(12.5)
-                    .color(c_muted()),
-                );
-                if !item.depends.is_empty() {
-                    ui.label(
-                        egui::RichText::new(format!("depends on: {}", item.depends))
+        egui::Frame::NONE
+            .fill(c_panel())
+            .stroke(egui::Stroke::new(1.0, c_border()))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(detail_h - 20.0);
+                if let Some(i) = self.cfg_selected {
+                    if i < self.kconfig.len() {
+                        let item = self.kconfig[i].clone();
+                        let value = self.config_values.get(&item.symbol).cloned().unwrap_or_default();
+                        ui.label(egui::RichText::new(&item.prompt).size(16.0).strong().color(c_text()));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "CONFIG_{} · {} · 当前值: {}",
+                                item.symbol, item.kind, value
+                            ))
+                            .monospace()
                             .size(12.0)
-                            .color(c_warn()),
-                    );
-                }
-                if !item.default.is_empty() {
+                            .color(c_muted()),
+                        );
+                        if !item.depends.is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!("depends on: {}", item.depends))
+                                    .size(12.0)
+                                    .color(c_warn()),
+                            );
+                        }
+                        if !item.default.is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!("default: {}", item.default))
+                                    .size(12.0)
+                                    .color(c_muted()),
+                            );
+                        }
+                        if !item.help.is_empty() {
+                            egui::ScrollArea::vertical().max_height(50.0).show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(item.help.trim())
+                                        .size(12.0)
+                                        .color(c_text()),
+                                );
+                            });
+                        }
+                        if item.kind != "bool" && item.kind != "tristate" {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.cfg_edit_value)
+                                        .desired_width(420.0),
+                                );
+                                if ui.button("应用").clicked() {
+                                    let v = self.cfg_edit_value.clone();
+                                    self.kconfig_set(i, &v);
+                                }
+                            });
+                        }
+                    }
+                } else {
                     ui.label(
-                        egui::RichText::new(format!("default: {}", item.default))
-                            .size(12.0)
+                        egui::RichText::new("选中一个配置项，这里显示 symbol / 类型 / depends on / default / help。")
+                            .size(12.5)
                             .color(c_muted()),
                     );
                 }
-                ui.label(
-                    egui::RichText::new(format!("菜单: {}", item.path.join(" / ")))
-                        .size(12.0)
-                        .color(c_muted()),
-                );
-                if !item.help.is_empty() {
-                    egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(item.help.trim())
-                                .size(12.5)
-                                .color(c_text()),
-                        );
-                    });
-                }
-                if item.kind != "bool" && item.kind != "tristate" {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.cfg_edit_value)
-                                .desired_width(420.0),
-                        );
-                        if ui.button("应用").clicked() {
-                            let v = self.cfg_edit_value.clone();
-                            self.kconfig_set(i, &v);
-                        }
-                    });
-                }
-                if ui.button("在菜单中定位").clicked() {
-                    self.config_filter.clear();
-                    self.cfg_menu_path = item.path.clone();
-                    self.cfg_selected = Some(i);
-                }
-            }
-        }
+            });
     }
     fn page_build(&mut self, ui: &mut egui::Ui) {
         page_header(ui, "构建", "make 参数与实时构建输出");
@@ -1384,56 +1356,73 @@ fn kconfig_row(
     set_value: &mut Option<String>,
 ) {
     ui.horizontal(|ui| {
-        match item.kind.as_str() {
-            "bool" => {
-                let mut checked = value == "y";
-                let resp = ui.checkbox(
-                    &mut checked,
-                    egui::RichText::new(&item.prompt).size(14.0),
-                );
-                if resp.changed() {
-                    *set_value = Some(if checked { "y".to_string() } else { "n".to_string() });
+        if item.kind == "bool" || item.kind == "tristate" {
+            let (mark, color, next) = if item.kind == "bool" {
+                if value == "y" {
+                    ("[x]", c_ok(), "n")
+                } else {
+                    ("[ ]", c_muted(), "y")
                 }
-                if resp.clicked() {
-                    *picked = Some(idx);
+            } else {
+                match value {
+                    "y" => ("<*>", c_ok(), "n"),
+                    "m" => ("<M>", c_warn(), "y"),
+                    _ => ("< >", c_muted(), "m"),
                 }
-            }
-            "tristate" => {
-                let cur = if value == "y" || value == "m" { value } else { "n" };
-                let next = match cur {
-                    "y" => "n",
-                    "m" => "y",
-                    _ => "m",
-                };
-                if ui.small_button(cur).clicked() {
-                    *set_value = Some(next.to_string());
-                    *picked = Some(idx);
-                }
-                if ui
-                    .selectable_label(selected, egui::RichText::new(&item.prompt).size(14.0))
-                    .clicked()
-                {
-                    *picked = Some(idx);
-                }
-            }
-            _ => {
-                if ui
-                    .selectable_label(
-                        selected,
-                        egui::RichText::new(format!("{}  =  {}", item.prompt, value)).size(14.0),
+            };
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(mark)
+                            .monospace()
+                            .strong()
+                            .size(15.0)
+                            .color(color),
                     )
-                    .clicked()
-                {
-                    *picked = Some(idx);
-                }
+                    .small(),
+                )
+                .clicked()
+            {
+                *set_value = Some(next.to_string());
+                *picked = Some(idx);
             }
-        }
-        ui.label(
-            egui::RichText::new(format!("[{}]", item.symbol))
-                .monospace()
+            ui.label(
+                egui::RichText::new(if item.kind == "bool" {
+                    if value == "y" { "已启用" } else { "未启用" }
+                } else {
+                    match value {
+                        "y" => "内置",
+                        "m" => "模块",
+                        _ => "未启用",
+                    }
+                })
                 .size(11.0)
-                .color(c_muted()),
-        );
+                .color(color),
+            );
+        } else {
+            let shown = if value.is_empty() { "(空)" } else { value };
+            let short: String = shown.chars().take(26).collect();
+            ui.label(
+                egui::RichText::new(format!("({})", short))
+                    .monospace()
+                    .size(13.0)
+                    .color(c_accent()),
+            );
+        }
+        if ui
+            .selectable_label(selected, egui::RichText::new(&item.prompt).size(13.5))
+            .clicked()
+        {
+            *picked = Some(idx);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(format!("CONFIG_{}", item.symbol))
+                    .monospace()
+                    .size(10.5)
+                    .color(c_muted()),
+            );
+        });
     });
 }
 
