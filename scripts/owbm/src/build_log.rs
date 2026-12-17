@@ -441,12 +441,16 @@ pub fn print_logs(limit: usize, json: bool) -> Result<()> {
             "失败"
         };
         let extra: Vec<&str> = m.argv.iter().skip(2).map(|s| s.as_str()).collect();
+        let code = match m.exit_code {
+            Some(c) => c.to_string(),
+            None => "-".to_string(),
+        };
         println!(
-            "{}  {}  {}ms  exit={:?}  {}",
+            "{}  {}  {}ms  exit={}  {}",
             m.id,
             state,
             m.duration_ms,
-            m.exit_code,
+            code,
             extra.join(" ")
         );
         println!("    {}", m.log_file);
