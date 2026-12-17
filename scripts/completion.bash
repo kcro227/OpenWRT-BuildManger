@@ -5,7 +5,7 @@ _owbm_completions() {
 
     case $prev in
         owbm)
-            COMPREPLY=($(compgen -W "list select change sync status export import target package build custom run exec" -- "$cur"))
+            COMPREPLY=($(compgen -W "list select change sync status logs gui export import target package build custom run exec" -- "$cur"))
             ;;
         target)
             COMPREPLY=($(compgen -W "add remove init update config feed export import download clean distclean use save load list" -- "$cur"))

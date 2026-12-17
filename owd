@@ -176,9 +176,13 @@ cmd_key() {
 
 cmd_log() {
   local sd n="${1:-40}"; sd="$(src_dir)"
-  local f; f=$(find "$sd/logs" "$sd/tmp" -name '*.txt' -newermt '-3 days' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+  local f
+  f=$(find "$ROOT/logs/build" -name 'build.log' -newermt '-3 days' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+  if [ -z "$f" ]; then
+    f=$(find "$sd/logs" "$sd/tmp" -name '*.txt' -newermt '-3 days' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+  fi
   [ -n "$f" ] || die "近三天没有构建日志"
-  say "${f#$sd/} 末 $n 行"
+  say "${f#$ROOT/} 末 $n 行"
   tail -n "$n" "$f"
 }
 
