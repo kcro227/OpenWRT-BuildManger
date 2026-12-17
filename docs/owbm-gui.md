@@ -22,7 +22,7 @@ GUI 由 Rust 的 eframe 0.32 + egui 0.32 实现（glow/OpenGL 渲染），编进
 
 - 概览：卡片式状态（owbm target、OpenWrt target、dirty、固件、git、源码目录）+ 配置/编译/拉取更新源码/保存存档按钮。
 - Target：OpenWrt target 列表（当前/有存档标记）、切换（dirty 时弹保存/丢弃/取消）、载入存档、保存存档。
-- 配置：搜索 CONFIG_ 项，y/m/n 切换或改值写回 srcs/<owbm>/.config，再点「保存到存档」。
+- 配置：menuconfig 风格。按 Kconfig 菜单层级（根目录/上一级/面包屑/子菜单）浏览条目；bool 勾选、tristate 循环 n→m→y、string/int 在详情区编辑；可跨菜单搜索 prompt 或符号；详情区显示 symbol/type/default/depends/help。
 - 构建：填 make 参数（默认 -j<nproc> V=s），开始/停止，实时看输出。
 - 日志：浏览历史 build.log 与 meta。
 - 软件包：查看/编辑当前 target 的 packagelist.txt，执行 sync 检查。

@@ -93,3 +93,10 @@ meta.json 字段：schema、id、started_at、started_epoch、ended_at、ended_e
 ## 修订（2026-12-17 第二次）：Rust eframe/egui 原生界面
 
 用户要求“优化界面，可以使用 rust 的图形库等，制作美观的 UI”。GUI 从 Python GTK3 改为 Rust eframe 0.32.3 + egui 0.32.3（glow 渲染，WSLg X11）。owbm gui 直接启动进程内 egui 窗口，不再依赖 python3/PyGObject，gui.py/test_gui.py 已删除，配置解析测试移回 gui.rs。深色主题 + 左侧导航 + 卡片概览。启动时移除 WAYLAND_DISPLAY 强制 WSLg X11（WSLg Wayland 下 glutin 无 GL config）。
+
+
+## 修订（2026-12-17 第三次）：配置页改为 menuconfig 风格
+
+用户反馈「配置功能优化，可以参考 menuconfig 或者其他更好的 config 工具，而不是手动改条目」。
+gui.rs 新增最小 Kconfig 解析器：从 Config.in 递归 source（含 glob 与 tmp/.config-package.in），解析 menu/config/menuconfig/prompt/类型/depends/default/help，生成菜单树（15256 条、按 symbol 去重 14692 条）。
+配置页改为：菜单层级导航（根目录/上一级/面包屑/子菜单）+ prompt 列表 + 详情 help 面板；bool 勾选，tristate 循环 n→m→y，string/int 在详情区编辑；跨菜单搜索 prompt 或符号。

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use eframe::egui;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -49,10 +49,20 @@ struct ConfigEntry {
     value: String,
 }
 
+#[derive(Clone)]
+struct KItem {
+    symbol: String,
+    prompt: String,
+    kind: String,
+    default: String,
+    depends: String,
+    help: String,
+    path: Vec<String>,
+}
+
 enum Modal {
     Dirty { target: String, detail: String },
     ConfirmLoad { target: String },
-    EditConfig { key: String, value: String },
 }
 
 enum AppMsg {
@@ -71,6 +81,14 @@ struct OwbmApp {
     config_path: PathBuf,
     config_entries: Vec<ConfigEntry>,
     config_filter: String,
+    kconfig: Vec<KItem>,
+    kconfig_loaded: bool,
+    kconfig_error: Option<String>,
+    config_values: HashMap<String, String>,
+    cfg_menu_path: Vec<String>,
+    cfg_selected: Option<usize>,
+    cfg_edit_for: Option<usize>,
+    cfg_edit_value: String,
     logs: Vec<BuildMeta>,
     selected_log: Option<String>,
     log_text: String,
@@ -132,6 +150,14 @@ impl OwbmApp {
             config_path: PathBuf::new(),
             config_entries: Vec::new(),
             config_filter: String::new(),
+            kconfig: Vec::new(),
+            kconfig_loaded: false,
+            kconfig_error: None,
+            config_values: HashMap::new(),
+            cfg_menu_path: Vec::new(),
+            cfg_selected: None,
+            cfg_edit_for: None,
+            cfg_edit_value: String::new(),
             logs: Vec::new(),
             selected_log: None,
             log_text: String::new(),
@@ -214,6 +240,42 @@ impl OwbmApp {
         }
         let text = fs::read_to_string(&self.config_path).unwrap_or_default();
         self.config_entries = parse_config_entries(&text);
+        self.config_values = self
+            .config_entries
+            .iter()
+            .filter_map(|e| {
+                e.key
+                    .strip_prefix("CONFIG_")
+                    .map(|k| (k.to_string(), e.value.clone()))
+            })
+            .collect();
+        if !self.kconfig_loaded {
+            self.load_kconfig();
+        }
+    }
+
+    fn load_kconfig(&mut self) {
+        let src = self.fields.get("src_dir").cloned().unwrap_or_default();
+        if src.is_empty() {
+            return;
+        }
+        match parse_kconfig_tree(Path::new(&src)) {
+            Ok(items) => {
+                self.kconfig = items;
+                self.kconfig_loaded = true;
+                self.kconfig_error = None;
+            }
+            Err(e) => {
+                self.kconfig_error = Some(format!("Kconfig 解析失败: {:#}", e));
+            }
+        }
+    }
+
+    fn kconfig_set(&mut self, idx: usize, value: &str) {
+        let Some(it) = self.kconfig.get(idx) else { return };
+        let key = format!("CONFIG_{}", it.symbol);
+        self.apply_config_set(&key, value);
+        self.cfg_edit_value = value.to_string();
     }
 
     fn reload_logs(&mut self) {
@@ -692,35 +754,36 @@ impl OwbmApp {
 
     fn page_config(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.label(egui::RichText::new("配置 .config").size(24.0).strong().color(c_text()));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("配置 .config").size(24.0).strong().color(c_text()));
+            ui.label(egui::RichText::new("menuconfig 风格").size(13.0).color(c_muted()));
+        });
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.config_filter)
-                    .hint_text("搜索 CONFIG_ 项（如 PACKAGE_ 或 mwan3）")
+                    .hint_text("搜索配置项（prompt / 符号），跨菜单")
                     .desired_width(420.0),
             );
-            if ui.button("刷新").clicked() {
+            if ui.button("刷新 .config").clicked() {
                 self.reload_config();
+            }
+            if ui.button("重新解析 Kconfig").clicked() {
+                self.kconfig_loaded = false;
+                self.load_kconfig();
             }
             if ui.button("保存到存档").clicked() {
                 self.save_archive();
             }
         });
+        if let Some(err) = self.kconfig_error.clone() {
+            ui.colored_label(c_bad(), err);
+        }
         let dirty = self.fields.get("dirty").map(|v| v == "true").unwrap_or(true);
-        let total = self.config_entries.len();
-        let q = self.config_filter.trim().to_lowercase();
-        let filtered: Vec<ConfigEntry> = self
-            .config_entries
-            .iter()
-            .filter(|e| q.is_empty() || e.key.to_lowercase().contains(&q))
-            .take(500)
-            .cloned()
-            .collect();
         ui.label(
             egui::RichText::new(format!(
-                "{} 项 / 显示 {} 条 / {}",
-                total,
-                filtered.len(),
+                "Kconfig 项 {} 条 / 原始 .config 项 {} 条 / {}",
+                self.kconfig.len(),
+                self.config_entries.len(),
                 if dirty { "未保存 (dirty)" } else { "与存档一致" }
             ))
             .color(c_muted())
@@ -728,47 +791,207 @@ impl OwbmApp {
         );
         ui.add_space(4.0);
 
-        let mut set_action: Option<(String, String)> = None;
-        let mut edit_action: Option<(String, String)> = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                egui::Grid::new("cfg_grid")
-                    .num_columns(3)
-                    .striped(true)
-                    .spacing([16.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new("CONFIG key").color(c_muted()));
-                        ui.label(egui::RichText::new("value").color(c_muted()));
-                        ui.label("");
-                        ui.end_row();
-                        for e in &filtered {
-                            ui.label(egui::RichText::new(&e.key).monospace().size(12.5));
-                            ui.label(egui::RichText::new(&e.value).monospace().size(12.5));
-                            if e.value == "y" || e.value == "m" || e.value == "n" {
-                                ui.horizontal(|ui| {
-                                    if ui.small_button("y").clicked() {
-                                        set_action = Some((e.key.clone(), "y".to_string()));
-                                    }
-                                    if ui.small_button("m").clicked() {
-                                        set_action = Some((e.key.clone(), "m".to_string()));
-                                    }
-                                    if ui.small_button("n").clicked() {
-                                        set_action = Some((e.key.clone(), "n".to_string()));
-                                    }
-                                });
-                            } else if ui.small_button("改值…").clicked() {
-                                edit_action = Some((e.key.clone(), e.value.clone()));
-                            }
-                            ui.end_row();
+        let q = self.config_filter.trim().to_lowercase();
+        let mut new_selected: Option<usize> = None;
+        let mut set_action: Option<(usize, String)> = None;
+        let mut open_child: Option<String> = None;
+
+        if !q.is_empty() {
+            let hits: Vec<usize> = self
+                .kconfig
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| {
+                    it.prompt.to_lowercase().contains(&q) || it.symbol.to_lowercase().contains(&q)
+                })
+                .map(|(i, _)| i)
+                .take(400)
+                .collect();
+            ui.label(egui::RichText::new(format!("搜索结果: {} 条", hits.len())).color(c_muted()));
+            let rows: Vec<(usize, KItem, String)> = hits
+                .iter()
+                .map(|&i| {
+                    let it = self.kconfig[i].clone();
+                    let v = self.config_values.get(&it.symbol).cloned().unwrap_or_default();
+                    (i, it, v)
+                })
+                .collect();
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (i, it, v) in &rows {
+                        let selected = self.cfg_selected == Some(*i);
+                        let mut picked: Option<usize> = None;
+                        let mut setv: Option<String> = None;
+                        kconfig_row(ui, *i, it, v, selected, &mut picked, &mut setv);
+                        if picked.is_some() {
+                            new_selected = Some(*i);
+                        }
+                        if let Some(s) = setv {
+                            set_action = Some((*i, s));
+                        }
+                        ui.label(
+                            egui::RichText::new(it.path.join(" / "))
+                                .size(11.0)
+                                .color(c_muted()),
+                        );
+                    }
+                });
+        } else {
+            let path = self.cfg_menu_path.clone();
+            let mut new_len: Option<usize> = None;
+            ui.horizontal(|ui| {
+                if !path.is_empty() && ui.button("← 上一级").clicked() {
+                    new_len = Some(path.len() - 1);
+                }
+                if ui.button("根目录").clicked() {
+                    new_len = Some(0);
+                }
+                for (i, seg) in path.iter().enumerate() {
+                    ui.label(egui::RichText::new("›").color(c_muted()));
+                    if ui.button(seg).clicked() {
+                        new_len = Some(i + 1);
+                    }
+                }
+            });
+            if let Some(n) = new_len {
+                self.cfg_menu_path.truncate(n);
+            }
+
+            let len = self.cfg_menu_path.len();
+            let mut children: BTreeMap<String, usize> = BTreeMap::new();
+            for it in &self.kconfig {
+                if it.path.len() > len && it.path[..len] == self.cfg_menu_path[..] {
+                    *children.entry(it.path[len].clone()).or_insert(0) += 1;
+                }
+            }
+            if !children.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("子菜单:").color(c_muted()));
+                    for (name, n) in &children {
+                        if ui.button(format!("{} ({})", name, n)).clicked() {
+                            open_child = Some(name.clone());
+                        }
+                    }
+                });
+            }
+
+            let here: Vec<usize> = self
+                .kconfig
+                .iter()
+                .enumerate()
+                .filter(|(_, it)| it.path == self.cfg_menu_path)
+                .map(|(i, _)| i)
+                .collect();
+            if here.is_empty() && children.is_empty() {
+                ui.label(egui::RichText::new("这个菜单下没有可配置项").color(c_muted()));
+            }
+            let rows: Vec<(usize, KItem, String)> = here
+                .iter()
+                .map(|&i| {
+                    let it = self.kconfig[i].clone();
+                    let v = self.config_values.get(&it.symbol).cloned().unwrap_or_default();
+                    (i, it, v)
+                })
+                .collect();
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (i, it, v) in &rows {
+                        let selected = self.cfg_selected == Some(*i);
+                        let mut picked: Option<usize> = None;
+                        let mut setv: Option<String> = None;
+                        kconfig_row(ui, *i, it, v, selected, &mut picked, &mut setv);
+                        if picked.is_some() {
+                            new_selected = Some(*i);
+                        }
+                        if let Some(s) = setv {
+                            set_action = Some((*i, s));
+                        }
+                    }
+                });
+        }
+
+        if let Some(name) = open_child {
+            self.cfg_menu_path.push(name);
+        }
+        if let Some(i) = new_selected {
+            self.cfg_selected = Some(i);
+            if self.cfg_edit_for != Some(i) {
+                self.cfg_edit_for = Some(i);
+                self.cfg_edit_value = self
+                    .config_values
+                    .get(&self.kconfig[i].symbol)
+                    .cloned()
+                    .unwrap_or_default();
+            }
+        }
+        if let Some((i, v)) = set_action {
+            self.kconfig_set(i, &v);
+        }
+
+        if let Some(i) = self.cfg_selected {
+            if i < self.kconfig.len() {
+                let item = self.kconfig[i].clone();
+                let value = self.config_values.get(&item.symbol).cloned().unwrap_or_default();
+                ui.separator();
+                ui.label(egui::RichText::new(&item.prompt).size(17.0).strong().color(c_text()));
+                ui.label(
+                    egui::RichText::new(format!(
+                        "CONFIG_{} · {} · 当前值: {}",
+                        item.symbol, item.kind, value
+                    ))
+                    .monospace()
+                    .size(12.5)
+                    .color(c_muted()),
+                );
+                if !item.depends.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!("depends on: {}", item.depends))
+                            .size(12.0)
+                            .color(c_warn()),
+                    );
+                }
+                if !item.default.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!("default: {}", item.default))
+                            .size(12.0)
+                            .color(c_muted()),
+                    );
+                }
+                ui.label(
+                    egui::RichText::new(format!("菜单: {}", item.path.join(" / ")))
+                        .size(12.0)
+                        .color(c_muted()),
+                );
+                if !item.help.is_empty() {
+                    egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(item.help.trim())
+                                .size(12.5)
+                                .color(c_text()),
+                        );
+                    });
+                }
+                if item.kind != "bool" && item.kind != "tristate" {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.cfg_edit_value)
+                                .desired_width(420.0),
+                        );
+                        if ui.button("应用").clicked() {
+                            let v = self.cfg_edit_value.clone();
+                            self.kconfig_set(i, &v);
                         }
                     });
-            });
-        if let Some((k, v)) = set_action {
-            self.apply_config_set(&k, &v);
-        }
-        if let Some((k, v)) = edit_action {
-            self.modal = Some(Modal::EditConfig { key: k, value: v });
+                }
+                if ui.button("在菜单中定位").clicked() {
+                    self.cfg_menu_path = item.path.clone();
+                    self.cfg_selected = Some(i);
+                }
+            }
         }
     }
 
@@ -938,18 +1161,17 @@ impl OwbmApp {
     }
 
     fn draw_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut modal) = self.modal.take() else {
+        let Some(modal) = self.modal.take() else {
             return;
         };
         let mut close = false;
         let mut switch: Option<(String, SwitchDecision)> = None;
-        let mut save_cfg: Option<(String, String)> = None;
         egui::Window::new("owbm 提示")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                match &mut modal {
+                match &modal {
                     Modal::Dirty { target, detail } => {
                         ui.label("当前 .config 与存档不一致（未保存）。");
                         ui.add_space(4.0);
@@ -985,20 +1207,6 @@ impl OwbmApp {
                             }
                         });
                     }
-                    Modal::EditConfig { key, value } => {
-                        ui.label(format!("修改 {}", key));
-                        ui.add(egui::TextEdit::singleline(value).desired_width(420.0));
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("确定").clicked() {
-                                save_cfg = Some((key.clone(), value.clone()));
-                                close = true;
-                            }
-                            if ui.button("取消").clicked() {
-                                close = true;
-                            }
-                        });
-                    }
                 }
             });
         if close {
@@ -1008,9 +1216,6 @@ impl OwbmApp {
         }
         if let Some((id, dec)) = switch {
             self.do_switch(&id, Some(dec));
-        }
-        if let Some((k, v)) = save_cfg {
-            self.apply_config_set(&k, &v);
         }
     }
 }
@@ -1059,6 +1264,69 @@ fn state_word(m: &BuildMeta) -> &'static str {
     } else {
         "失败"
     }
+}
+
+fn kconfig_row(
+    ui: &mut egui::Ui,
+    idx: usize,
+    item: &KItem,
+    value: &str,
+    selected: bool,
+    picked: &mut Option<usize>,
+    set_value: &mut Option<String>,
+) {
+    ui.horizontal(|ui| {
+        match item.kind.as_str() {
+            "bool" => {
+                let mut checked = value == "y";
+                let resp = ui.checkbox(
+                    &mut checked,
+                    egui::RichText::new(&item.prompt).size(14.0),
+                );
+                if resp.changed() {
+                    *set_value = Some(if checked { "y".to_string() } else { "n".to_string() });
+                }
+                if resp.clicked() {
+                    *picked = Some(idx);
+                }
+            }
+            "tristate" => {
+                let cur = if value == "y" || value == "m" { value } else { "n" };
+                let next = match cur {
+                    "y" => "n",
+                    "m" => "y",
+                    _ => "m",
+                };
+                if ui.small_button(cur).clicked() {
+                    *set_value = Some(next.to_string());
+                    *picked = Some(idx);
+                }
+                if ui
+                    .selectable_label(selected, egui::RichText::new(&item.prompt).size(14.0))
+                    .clicked()
+                {
+                    *picked = Some(idx);
+                }
+            }
+            _ => {
+                if ui
+                    .selectable_label(
+                        selected,
+                        egui::RichText::new(format!("{}  =  {}", item.prompt, value)).size(14.0),
+                    )
+                    .clicked()
+                {
+                    *picked = Some(idx);
+                }
+            }
+        }
+        ui.label(
+            egui::RichText::new(format!("[{}]", item.symbol))
+                .monospace()
+                .size(11.0)
+                .color(c_muted()),
+        );
+    });
 }
 
 fn git_text(dir: &Path, args: &[&str]) -> String {
@@ -1139,6 +1407,249 @@ fn setup_style(ctx: &egui::Context) {
         style.spacing.item_spacing = egui::vec2(10.0, 7.0);
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
     });
+}
+
+fn leading_ws(s: &str) -> usize {
+    s.chars().take_while(|c| *c == ' ' || *c == '\t').count()
+}
+
+fn unquote(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        t[1..t.len() - 1].to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+fn first_quoted(s: &str) -> String {
+    if let Some(i) = s.find('"') {
+        if let Some(j) = s[i + 1..].find('"') {
+            return s[i + 1..i + 1 + j].to_string();
+        }
+    }
+    String::new()
+}
+
+fn parse_type_line(line: &str) -> Option<(String, String)> {
+    for kind in ["bool", "tristate", "string", "int", "hex"] {
+        if line == kind || line.starts_with(&format!("{} ", kind)) || line.starts_with(&format!("{}\t", kind)) {
+            let rest = line[kind.len()..].trim();
+            return Some((kind.to_string(), first_quoted(rest)));
+        }
+    }
+    None
+}
+
+fn is_block_keyword(t: &str) -> bool {
+    t.starts_with("config ")
+        || t.starts_with("menuconfig ")
+        || t.starts_with("menu ")
+        || t == "menu"
+        || t == "endmenu"
+        || t.starts_with("source ")
+        || t.starts_with("rsource ")
+        || t.starts_with("osource ")
+        || t == "choice"
+        || t.starts_with("choice ")
+        || t == "endchoice"
+        || t == "endif"
+        || t.starts_with("if ")
+        || t.starts_with("comment ")
+}
+
+fn wildcard_match(pat: &str, name: &str) -> bool {
+    if pat == "*" {
+        return true;
+    }
+    if let Some((a, b)) = pat.split_once('*') {
+        name.starts_with(a) && name.ends_with(b)
+    } else {
+        pat == name
+    }
+}
+
+fn glob_expand(root: &Path, pattern: &str) -> Vec<PathBuf> {
+    let mut cur = vec![root.to_path_buf()];
+    for seg in pattern.split('/') {
+        let mut next = Vec::new();
+        for base in cur {
+            if seg.contains('*') {
+                if let Ok(rd) = fs::read_dir(&base) {
+                    for e in rd.flatten() {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        if wildcard_match(seg, &name) {
+                            next.push(e.path());
+                        }
+                    }
+                }
+            } else if !seg.is_empty() {
+                next.push(base.join(seg));
+            }
+        }
+        cur = next;
+        if cur.is_empty() {
+            break;
+        }
+    }
+    cur.into_iter().filter(|p| p.is_file()).collect()
+}
+
+fn parse_kconfig_tree(src_root: &Path) -> Result<Vec<KItem>> {
+    let root_in = src_root.join("Config.in");
+    if !root_in.is_file() {
+        anyhow::bail!("{} 不存在", root_in.display());
+    }
+    let mut todo = vec![root_in];
+    let mut seen = std::collections::HashSet::new();
+    let mut items: Vec<KItem> = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    while let Some(file) = todo.pop() {
+        if !seen.insert(file.clone()) {
+            continue;
+        }
+        let text = match fs::read_to_string(&file) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            let raw = lines[i];
+            let t = raw.trim();
+            if t.is_empty() || t.starts_with('#') {
+                i += 1;
+                continue;
+            }
+            if t == "endmenu" {
+                stack.pop();
+                i += 1;
+                continue;
+            }
+            if let Some(rest) = t.strip_prefix("menu ") {
+                let title = unquote(rest);
+                if !title.is_empty() {
+                    stack.push(title);
+                }
+                i += 1;
+                continue;
+            }
+            if t == "menu" {
+                i += 1;
+                continue;
+            }
+            if t.starts_with("source ") || t.starts_with("rsource ") || t.starts_with("osource ") {
+                let rest = t.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+                let pat = first_quoted(&rest);
+                if !pat.is_empty() {
+                    for f in glob_expand(src_root, &pat) {
+                        todo.push(f);
+                    }
+                }
+                i += 1;
+                continue;
+            }
+            if t == "choice"
+                || t.starts_with("choice ")
+                || t == "endchoice"
+                || t == "endif"
+                || t.starts_with("if ")
+                || t.starts_with("comment ")
+            {
+                i += 1;
+                continue;
+            }
+            if let Some(sym) = t
+                .strip_prefix("config ")
+                .or_else(|| t.strip_prefix("menuconfig "))
+            {
+                let block_indent = leading_ws(raw);
+                let mut item = KItem {
+                    symbol: sym.trim().to_string(),
+                    prompt: String::new(),
+                    kind: String::new(),
+                    default: String::new(),
+                    depends: String::new(),
+                    help: String::new(),
+                    path: stack.clone(),
+                };
+                i += 1;
+                while i < lines.len() {
+                    let l = lines[i];
+                    let lt = l.trim();
+                    if lt.is_empty() {
+                        i += 1;
+                        continue;
+                    }
+                    let ind = leading_ws(l);
+                    if ind <= block_indent && is_block_keyword(lt) {
+                        break;
+                    }
+                    if lt == "help" || lt == "---help---" {
+                        i += 1;
+                        while i < lines.len() {
+                            let hl = lines[i];
+                            if hl.trim().is_empty() {
+                                item.help.push('\n');
+                                i += 1;
+                                continue;
+                            }
+                            if leading_ws(hl) <= block_indent {
+                                break;
+                            }
+                            item.help.push_str(hl.trim());
+                            item.help.push('\n');
+                            i += 1;
+                        }
+                        continue;
+                    }
+                    if let Some((kind, prompt)) = parse_type_line(lt) {
+                        if item.kind.is_empty() {
+                            item.kind = kind;
+                        }
+                        if item.prompt.is_empty() && !prompt.is_empty() {
+                            item.prompt = prompt;
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    if let Some(rest) = lt.strip_prefix("prompt ") {
+                        let p = first_quoted(rest);
+                        if item.prompt.is_empty() && !p.is_empty() {
+                            item.prompt = p;
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    if let Some(rest) = lt.strip_prefix("depends on ") {
+                        if !item.depends.is_empty() {
+                            item.depends.push_str(" && ");
+                        }
+                        item.depends.push_str(rest.trim());
+                        i += 1;
+                        continue;
+                    }
+                    if let Some(rest) = lt.strip_prefix("default ") {
+                        if !item.default.is_empty() {
+                            item.default.push_str(" | ");
+                        }
+                        item.default.push_str(rest.trim());
+                        i += 1;
+                        continue;
+                    }
+                    i += 1;
+                }
+                if !item.prompt.is_empty() && !item.kind.is_empty() {
+                    items.push(item);
+                }
+                continue;
+            }
+            i += 1;
+        }
+    }
+    let mut seen_symbols = std::collections::HashSet::new();
+    items.retain(|it| seen_symbols.insert(it.symbol.clone()));
+    Ok(items)
 }
 
 fn config_key_of(line: &str) -> Option<String> {
@@ -1286,5 +1797,54 @@ mod tests {
             vec!["-j16".to_string(), "V=s".to_string(), "foo bar".to_string(), "a b".to_string()]
         );
         assert!(split_args("   ").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod kconfig_tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_kconfig_tree_basic() {
+        let dir = std::env::temp_dir().join(format!("owbm-kc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(
+            dir.join("Config.in"),
+            "mainmenu \"t\"\nmenu \"Menu A\"\n\tconfig FOO\n\t\tbool \"Foo prompt\"\n\t\tdefault y\n\t\thelp\n\t\t  Help line.\n\tconfig BAR\n\t\ttristate \"Bar prompt\"\n\t\tdepends on FOO\nendmenu\nsource \"sub/K.in\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("sub/K.in"),
+            "config BAZ\n\tstring \"Baz\"\n\tdefault \"x\"\n",
+        )
+        .unwrap();
+        let items = parse_kconfig_tree(&dir).unwrap();
+        assert!(items
+            .iter()
+            .any(|i| i.symbol == "FOO" && i.kind == "bool" && i.prompt == "Foo prompt"));
+        assert!(items
+            .iter()
+            .any(|i| i.symbol == "BAR" && i.kind == "tristate" && i.depends == "FOO"));
+        let foo = items.iter().find(|i| i.symbol == "FOO").unwrap();
+        assert_eq!(foo.path, vec!["Menu A".to_string()]);
+        assert!(foo.help.contains("Help line."));
+        assert!(items.iter().any(|i| i.symbol == "BAZ" && i.kind == "string"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_parse_real_kconfig_if_present() {
+        let p = std::path::Path::new("/home/ikun/openwrt/srcs/immortal");
+        if p.join("Config.in").is_file() {
+            let items = parse_kconfig_tree(p).unwrap();
+            let mut syms = std::collections::HashSet::new();
+            for it in &items {
+                syms.insert(it.symbol.clone());
+            }
+            println!("kconfig items: {}, unique: {}", items.len(), syms.len());
+            assert!(items.len() > 1000, "items={}", items.len());
+            assert!(items.iter().any(|i| i.symbol.starts_with("PACKAGE_")));
+        }
     }
 }
