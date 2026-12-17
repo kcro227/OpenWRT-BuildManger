@@ -895,7 +895,6 @@ impl OwbmApp {
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("⌕").size(19.0).color(c_muted()));
             ui.add(
                 egui::TextEdit::singleline(&mut self.config_filter)
                     .hint_text("搜索 prompt / 符号…   /")
@@ -1390,6 +1389,55 @@ impl eframe::App for OwbmApp {
 }
 
 
+fn nav_icon(ui: &mut egui::Ui, kind: &str, col: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+    let p = ui.painter();
+    let c = rect.center();
+    match kind {
+        "◉" => {
+            for (dx, dy) in [(-3.0, -3.0), (2.0, -3.0), (-3.0, 2.0), (2.0, 2.0)] {
+                p.rect_filled(
+                    egui::Rect::from_min_size(c + egui::vec2(dx, dy), egui::vec2(5.0, 5.0)),
+                    1.2,
+                    col,
+                );
+            }
+        }
+        "◎" => {
+            p.circle_stroke(c, 5.0, egui::Stroke::new(1.3, col));
+            p.circle_filled(c, 1.5, col);
+        }
+        "●" => {
+            for (y, x) in [(-4.0, -2.0), (0.0, 3.0), (4.0, -1.0)] {
+                p.line_segment(
+                    [c + egui::vec2(-5.0, y), c + egui::vec2(5.0, y)],
+                    egui::Stroke::new(1.3, col),
+                );
+                p.circle_filled(c + egui::vec2(x, y), 1.8, col);
+            }
+        }
+        "⚒" => {
+            p.line_segment([c + egui::vec2(-4.0, 4.0), c + egui::vec2(3.0, -3.0)], egui::Stroke::new(1.6, col));
+            p.line_segment([c + egui::vec2(1.0, -5.0), c + egui::vec2(5.0, -1.0)], egui::Stroke::new(2.2, col));
+        }
+        "▤" => {
+            for y in [-4.0, 0.0, 4.0] {
+                p.line_segment(
+                    [c + egui::vec2(-5.0, y), c + egui::vec2(5.0, y)],
+                    egui::Stroke::new(1.3, col),
+                );
+            }
+        }
+        _ => {
+            p.rect_stroke(rect.shrink(2.0), 2.0, egui::Stroke::new(1.2, col), egui::StrokeKind::Inside);
+            p.line_segment(
+                [c + egui::vec2(-3.0, 0.0), c + egui::vec2(3.0, 0.0)],
+                egui::Stroke::new(1.2, col),
+            );
+        }
+    }
+}
+
 fn nav_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> bool {
     let fill = if selected { c_accent_soft() } else { egui::Color32::TRANSPARENT };
     let stroke = if selected {
@@ -1405,11 +1453,7 @@ fn nav_button(ui: &mut egui::Ui, selected: bool, icon: &str, label: &str) -> boo
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(icon)
-                        .size(13.0)
-                        .color(if selected { c_accent() } else { c_muted() }),
-                );
+                nav_icon(ui, icon, if selected { c_accent() } else { c_muted() });
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(label).size(14.0).color(c_text()));
             });

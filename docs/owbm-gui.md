@@ -30,7 +30,10 @@ GUI 由 Rust 的 eframe 0.32 + egui 0.32 实现（glow/OpenGL 渲染），编进
 自检：OWBM_GUI_SELFTEST=1 ./owbm gui 会在 1.2 秒后自动关闭窗口，退出码 0。
 
 
-## 界面布局改版（2026-12-17）
+## 配置页三栏界面（2026-12-17）
 
-现代设置类布局：顶部状态栏（目标面包屑 + 已保存/构建中 + 刷新）、左侧 190px 导航、卡片化内容区、底部状态栏。
-配置页为 menuconfig 式单列表：面包屑 + 子菜单 + 带状态标识的条目（[x]/[ ]、<*>/<M>/< >、字符串值）+ 下方详情/help 面板，铺满可用高度。
+- 暗色 token：底色 #0B0F14、侧栏 #0F141B、面板 #141A22；accent #38BDF8、success #34D399、warn #FBBF24、danger #F87171。
+- 侧栏 214px，分 WORKSPACE / BUILD 两组，线性图标 + 选中左侧 accent 条。
+- 配置页三栏布局：Kconfig 列表 + 330px Inspector 详情栏（未选中时显示键帽式快捷键速查）。
+- Kconfig 层级按源文件声明顺序（menu / choice / config 混合）；菜单行左对齐，当前 choice 值显示为胶囊，右端 › 箭头；depends/if 条件按当前 .config 求值过滤不可见项。
+- 配置行使用自绘圆角 checkbox（tristate 三态方块）、右侧 monospace CONFIG 胶囊；顶部搜索框 + 仅已修改/仅已启用 chips + 主次按钮（保存到存档 / 刷新 / 重新解析 Kconfig）。
