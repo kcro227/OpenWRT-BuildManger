@@ -42,7 +42,7 @@ enum Command {
     Sync,
     Status(StatusArgs),
     Logs(LogsArgs),
-    Gui(GuiArgs),
+    Gui,
     Build(BuildArgs),
     Custom(CustomArgs),
     #[command(visible_alias = "exec", alias = "command")]
@@ -119,14 +119,6 @@ struct LogsArgs {
     limit: usize,
     #[arg(long)]
     json: bool,
-}
-
-#[derive(Args, Debug)]
-struct GuiArgs {
-    #[arg(long, default_value = "127.0.0.1")]
-    host: String,
-    #[arg(long, default_value_t = 8787)]
-    port: u16,
 }
 
 #[derive(Args, Debug)]
@@ -242,7 +234,7 @@ pub fn run() {
             exit_on_error(crate::status::status(fmt))
         }
         Command::Logs(args) => exit_on_error(crate::build_log::print_logs(args.limit, args.json)),
-        Command::Gui(args) => exit_on_error(crate::gui::run(&args.host, args.port)),
+        Command::Gui => exit_on_error(crate::gui::run()),
         Command::Build(_) => exit_on_error(crate::build::build()),
         Command::Custom(args) => exit_on_error(crate::build::run_custom_script(&args.name, &args.extra_args)),
         Command::Run(args) => exit_on_error(crate::build::run_command(&args.cmd)),
