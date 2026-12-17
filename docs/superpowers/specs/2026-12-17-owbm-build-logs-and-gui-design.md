@@ -100,3 +100,8 @@ meta.json 字段：schema、id、started_at、started_epoch、ended_at、ended_e
 用户反馈「配置功能优化，可以参考 menuconfig 或者其他更好的 config 工具，而不是手动改条目」。
 gui.rs 新增最小 Kconfig 解析器：从 Config.in 递归 source（含 glob 与 tmp/.config-package.in），解析 menu/config/menuconfig/prompt/类型/depends/default/help，生成菜单树（15256 条、按 symbol 去重 14692 条）。
 配置页改为：菜单层级导航（根目录/上一级/面包屑/子菜单）+ prompt 列表 + 详情 help 面板；bool 勾选，tristate 循环 n→m→y，string/int 在详情区编辑；跨菜单搜索 prompt 或符号。
+
+
+## 修订（2026-12-17 第四次）：现代化布局重做
+
+用户反馈结构不对、界面不美观、影响操作，要求参考现代化工具布局。重做：顶部状态栏（目标面包屑+状态 pill+刷新）、左侧 190px 导航、卡片化概览（卡片撑满列宽）、统一下方状态栏；配置页改成左侧 Kconfig 分类列表 + 右侧面包屑/子菜单/条目/详情双栏；修复缺字（去掉字体没有的符号）、Ctrl+C 关闭。
