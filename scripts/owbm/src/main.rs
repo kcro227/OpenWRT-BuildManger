@@ -1,3 +1,4 @@
+mod build_log;
 mod status;
 mod owrt;
 mod app;
