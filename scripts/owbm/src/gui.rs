@@ -995,8 +995,9 @@ impl OwbmApp {
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             egui::ScrollArea::vertical()
-                                .max_height(avail_h - 34.0)
+                                .max_height(avail_h - 14.0)
                                 .auto_shrink([false, false])
+                                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                                 .show(ui, |ui| {
                                     if q.is_empty() {
                                         let len = self.cfg_menu_path.len();
@@ -1836,7 +1837,15 @@ fn setup_style(ctx: &egui::Context) {
 }
 
 fn leading_ws(s: &str) -> usize {
-    s.chars().take_while(|c| *c == ' ' || *c == '\t').count()
+    let mut col = 0;
+    for c in s.chars() {
+        match c {
+            ' ' => col += 1,
+            '\t' => col += 8 - (col % 8),
+            _ => break,
+        }
+    }
+    col
 }
 
 fn unquote(s: &str) -> String {
@@ -2582,6 +2591,7 @@ mod kconfig_tests {
                 syms.insert(it.symbol.clone());
             }
             println!("kconfig items: {}, unique: {}", items.len(), syms.len());
+
             for it in items.iter() {
                 if it.prompt.contains("BPF toolchain") || it.prompt.contains("Binutils Version") || it.prompt.contains("gdb with python") || it.prompt.contains("Rust toolchain") || it.prompt.contains("C Library implementation") {
                     println!("EXTRA {} cond={:?} path={:?} prompt={:?}", it.symbol, it.cond, it.path, it.prompt);
