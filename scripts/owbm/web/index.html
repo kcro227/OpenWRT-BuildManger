@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>owbm 管理台</title>
+<style>
+:root { --bg:#0f172a; --panel:#111c33; --line:#22304d; --text:#e2e8f0; --muted:#8ea0bb; --accent:#38bdf8; --ok:#16a34a; --bad:#dc2626; --warn:#d97706; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; }
+header { display:flex; align-items:center; gap:16px; padding:10px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.brand { font-size:20px; font-weight:700; letter-spacing:.5px; }
+.brand .sub { font-size:13px; color:var(--muted); font-weight:400; }
+.chips { display:flex; gap:8px; flex-wrap:wrap; margin-left:auto; }
+.chip { border:1px solid var(--line); border-radius:999px; padding:2px 10px; color:var(--muted); }
+.chip b { color:var(--text); }
+.chip.bad { border-color:var(--bad); color:#fecaca; }
+.chip.ok { border-color:var(--ok); color:#bbf7d0; }
+.chip.warn { border-color:var(--warn); color:#fde68a; }
+nav { display:flex; gap:4px; padding:8px 18px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.tab { background:transparent; border:1px solid transparent; color:var(--muted); padding:6px 14px; border-radius:6px; cursor:pointer; font-size:14px; }
+.tab.active { color:var(--text); border-color:var(--accent); background:#0b2540; }
+main { padding:16px 18px 60px; max-width:1500px; }
+.panel { display:none; }
+.panel.active { display:block; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; margin-bottom:14px; }
+.card { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:var(--panel); }
+.card .label { color:var(--muted); font-size:12px; }
+.card .value { font-size:15px; word-break:break-all; margin-top:2px; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:10px 0; }
+button { background:#1e3a5f; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.primary { background:#0c4a6e; border-color:var(--accent); }
+button.danger { background:#7f1d1d; border-color:var(--bad); }
+button.small { padding:2px 8px; font-size:12px; }
+button.active { background:#0c4a6e; border-color:var(--accent); color:#e0f2fe; }
+input[type=text], input[type=search] { background:#0b1220; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; }
+input.search { flex:1; min-width:260px; }
+textarea { width:100%; min-height:260px; background:#0b1220; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:10px; font:13px/1.5 ui-monospace, Consolas, monospace; }
+pre.log { background:#070c16; border:1px solid var(--line); border-radius:6px; padding:10px; height:420px; overflow:auto; font:12px/1.45 ui-monospace, Consolas, monospace; white-space:pre-wrap; word-break:break-all; margin:0; }
+.hint { color:var(--muted); font-size:13px; margin:6px 0; }
+.mono { font-family:ui-monospace, Consolas, monospace; }
+table { border-collapse:collapse; width:100%; }
+th, td { border-bottom:1px solid var(--line); padding:4px 8px; text-align:left; vertical-align:top; }
+th { color:var(--muted); font-weight:500; position:sticky; top:0; background:var(--bg); }
+.table-wrap { max-height:60vh; overflow:auto; border:1px solid var(--line); border-radius:6px; }
+.badge { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:0 8px; font-size:12px; color:var(--muted); }
+.badge.current { border-color:var(--accent); color:var(--accent); }
+.badge.archived { border-color:var(--ok); color:#86efac; }
+.toast { position:fixed; right:18px; bottom:18px; max-width:60vw; padding:10px 14px; border-radius:6px; background:#1e293b; border:1px solid var(--line); opacity:0; transition:opacity .2s; pointer-events:none; z-index:10; }
+.toast.show { opacity:1; }
+.toast.bad { border-color:var(--bad); color:#fecaca; }
+.toast.good { border-color:var(--ok); color:#bbf7d0; }
+.modal { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; z-index:20; }
+.modal.hidden { display:none; }
+.modal-box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:18px; width:min(460px,90vw); }
+.modal-box p { margin-top:0; }
+.two-col { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+@media (max-width:900px){ .two-col { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">owbm <span class="sub">管理台</span></div>
+  <div id="chips" class="chips"></div>
+</header>
+<nav id="tabs">
+  <button class="tab active" data-tab="overview">概览</button>
+  <button class="tab" data-tab="targets">Target</button>
+  <button class="tab" data-tab="config">配置</button>
+  <button class="tab" data-tab="build">构建</button>
+  <button class="tab" data-tab="logs">日志</button>
+  <button class="tab" data-tab="pkg">软件包</button>
+</nav>
+<main>
+<section id="tab-overview" class="panel active">
+  <div class="cards" id="ov-cards"></div>
+  <div class="row">
+    <button class="primary" onclick="go('config')">配置 .config</button>
+    <button class="primary" onclick="go('build')">编译</button>
+    <button onclick="doSourceUpdate()">拉取更新源码</button>
+    <button onclick="doSaveArchive()">保存存档</button>
+    <button onclick="refresh()">刷新</button>
+  </div>
+  <h3>最近构建</h3>
+  <div id="ov-build" class="hint"></div>
+</section>
+
+<section id="tab-targets" class="panel">
+  <p class="hint">OpenWrt target 列表。切换时如果 .config 未保存，会询问「保存并切换 / 不保存直接切换 / 取消」。未存档的 target 会把当前 .config 备份成 .config.bak-*。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>OpenWrt target</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody id="target-rows"></tbody>
+  </table></div>
+  <div class="row">
+    <button onclick="refresh()">刷新</button>
+    <button onclick="doSaveArchive()">保存当前 .config 到存档</button>
+  </div>
+</section>
+
+<section id="tab-config" class="panel">
+  <div class="row">
+    <input id="cfg-search" class="search" type="search" placeholder="搜索 key（例如 CONFIG_PACKAGE_ 或 mwan3）" oninput="renderConfig()">
+    <button onclick="loadConfig()">刷新</button>
+    <button class="primary" onclick="doSaveArchive()">保存到存档</button>
+  </div>
+  <p class="hint" id="cfg-info"></p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>CONFIG key</th><th>value</th><th>操作</th></tr></thead>
+    <tbody id="cfg-rows"></tbody>
+  </table></div>
+</section>
+
+<section id="tab-build" class="panel">
+  <div class="row">
+    <span class="hint">make 参数</span>
+    <input id="build-args" class="search" type="text">
+    <button class="primary" id="btn-build-start" onclick="startBuild()">开始构建</button>
+    <button class="danger" id="btn-build-stop" onclick="stopBuild()">停止</button>
+  </div>
+  <p class="hint" id="build-info"></p>
+  <pre id="build-log" class="log"></pre>
+</section>
+
+<section id="tab-logs" class="panel">
+  <div class="row"><button onclick="loadLogs()">刷新日志列表</button></div>
+  <div id="logs-list" class="table-wrap"></div>
+  <h3>日志内容</h3>
+  <pre id="logs-view" class="log"></pre>
+</section>
+
+<section id="tab-pkg" class="panel">
+  <p class="hint" id="pkg-path"></p>
+  <textarea id="pkg-text"></textarea>
+  <div class="row">
+    <button onclick="loadPackagelist()">刷新</button>
+    <button class="primary" onclick="savePackagelist()">保存 packagelist</button>
+    <button onclick="doSync()">sync 检查</button>
+  </div>
+  <pre id="pkg-result" class="hint"></pre>
+</section>
+</main>
+
+<div id="toast" class="toast"></div>
+<div id="decision-modal" class="modal hidden">
+  <div class="modal-box">
+    <p>当前 .config 与存档不一致（未保存）。怎么处理？</p>
+    <div class="row">
+      <button id="dec-save" class="primary">保存并切换</button>
+      <button id="dec-discard" class="danger">不保存直接切换</button>
+      <button id="dec-cancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<script>
+var OV = null;
+var CFG = null;
+var LOGS = [];
+var activeTab = 'overview';
+var buildState = { id: '', offset: 0, text: '', loading: false };
+
+function esc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+async function api(path, opts) {
+  opts = opts || {};
+  var init = { method: opts.method || 'GET', headers: {} };
+  if (opts.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  var res = await fetch(path, init);
+  var data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    var err = new Error((data && data.error) || ('HTTP ' + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+var toastTimer = null;
+function toast(msg, good) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + (good === false ? 'bad' : 'good');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.className = 'toast'; }, 3500);
+}
+
+function go(tab) {
+  activeTab = tab;
+  var tabs = document.querySelectorAll('.tab');
+  for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('active', tabs[i].getAttribute('data-tab') === tab);
+  var panels = document.querySelectorAll('.panel');
+  for (var j = 0; j < panels.length; j++) panels[j].classList.toggle('active', panels[j].id === 'tab-' + tab);
+  if (tab === 'config') loadConfig();
+  if (tab === 'logs') loadLogs();
+  if (tab === 'pkg') loadPackagelist();
+  if (tab === 'build') pollBuildLog();
+}
+
+function card(label, value, extra) {
+  return '<div class="card"><div class="label">' + esc(label) + '</div><div class="value">' + esc(value) + '</div>' + (extra ? '<div class="hint">' + esc(extra) + '</div>' : '') + '</div>';
+}
+
+function renderOverview() {
+  if (!OV) return;
+  var s = OV.status || {};
+  var chips = document.getElementById('chips');
+  var html = '';
+  html += '<span class="chip">owbm <b>' + esc(OV.owbm_target || '-') + '</b></span>';
+  html += '<span class="chip">owrt <b>' + esc(s.owrt_target || '-') + '</b></span>';
+  html += (s.dirty === 'true') ? '<span class="chip bad">未保存</span>' : '<span class="chip ok">存档一致</span>';
+  if (OV.build && OV.build.active && OV.build.active.length) html += '<span class="chip warn">构建中 pid ' + esc(OV.build.active[0].pid) + '</span>';
+  chips.innerHTML = html;
+
+  var g = OV.git || {};
+  var fw = s.firmware || '';
+  var fwName = fw ? fw.split('/').pop() : '无';
+  var c = '';
+  c += card('owbm 目标', OV.owbm_target || '-');
+  c += card('OpenWrt target', s.owrt_target || '（未选择）');
+  c += card('存档状态', s.dirty === 'true' ? '未保存 (dirty)' : '一致', s.archive_config || '');
+  c += card('固件', fwName, fw);
+  c += card('源码 git', (g.branch || '-') + ' @ ' + (g.head || '-'), (g.dirty ? g.dirty + ' 个改动' : '') + (g.subject ? ' · ' + g.subject : ''));
+  c += card('源码目录', s.src_dir || '-');
+  document.getElementById('ov-cards').innerHTML = c;
+
+  var b = '';
+  if (OV.build && OV.build.active && OV.build.active.length) {
+    b = '正在构建：' + esc(OV.build.active[0].cmdline) + ' （pid ' + esc(OV.build.active[0].pid) + '）';
+  } else if (OV.build && OV.build.latest) {
+    var l = OV.build.latest;
+    b = '最近一次：' + esc(l.id) + ' · ' + (l.success ? '成功' : (l.interrupted ? '中断' : '失败')) + ' · ' + Math.round((l.duration_ms || 0) / 1000) + 's · exit=' + esc(l.exit_code);
+  } else {
+    b = '还没有构建日志';
+  }
+  document.getElementById('ov-build').innerHTML = b;
+
+  var argsInput = document.getElementById('build-args');
+  if (argsInput && argsInput.value.trim() === '') argsInput.value = '-j' + (OV.nproc || 1) + ' V=s';
+
+  var active = OV.build && OV.build.active && OV.build.active.length > 0;
+  var bs = document.getElementById('btn-build-start');
+  var bp = document.getElementById('btn-build-stop');
+  if (bs) bs.disabled = active;
+  if (bp) bp.disabled = !active;
+  if (active) document.getElementById('build-info').textContent = '构建中：' + OV.build.active[0].cmdline;
+  else if (OV.build && OV.build.latest) document.getElementById('build-info').textContent = '最近一次构建：' + OV.build.latest.id;
+
+  renderTargets();
+}
+
+function renderTargets() {
+  if (!OV || !OV.targets) return;
+  var rows = '';
+  for (var i = 0; i < OV.targets.length; i++) {
+    var t = OV.targets[i];
+    var mark = t.current ? '<span class="badge current">当前</span> ' : '';
+    mark += t.archived ? '<span class="badge archived">有存档</span>' : '<span class="badge">无存档</span>';
+    rows += '<tr><td class="mono">' + esc(t.id) + '</td><td>' + mark + '</td><td>' +
+      '<button class="small" onclick="doUseTarget(\'' + esc(t.id) + '\')">切换</button> ' +
+      (t.current ? '<button class="small" onclick="doLoadArchive(\'' + esc(t.id) + '\')">载入存档</button>' : '') +
+      '</td></tr>';
+  }
+  var el = document.getElementById('target-rows');
+  if (el) el.innerHTML = rows;
+}
+
+async function doUseTarget(id) {
+  try {
+    var r = await api('/api/target/use', { method: 'POST', body: { target: id } });
+    toast('已处理：' + (r.outcome || 'ok'));
+    await refresh();
+  } catch (e) {
+    if (e.status === 409) {
+      var d = await askDecision();
+      if (!d) return;
+      try {
+        var r2 = await api('/api/target/use', { method: 'POST', body: { target: id, decision: d } });
+        toast('已切换：' + (r2.outcome || 'ok'));
+        await refresh();
+        await loadConfig();
+      } catch (e2) { toast(e2.message, false); }
+    } else {
+      toast(e.message, false);
+    }
+  }
+}
+
+async function doLoadArchive(id) {
+  try {
+    var r = await api('/api/target/use', { method: 'POST', body: { target: id, decision: 'discard' } });
+    toast('已载入存档：' + (r.outcome || 'ok'));
+    await refresh();
+    await loadConfig();
+  } catch (e) { toast(e.message, false); }
+}
+
+function askDecision() {
+  return new Promise(function (resolve) {
+    var m = document.getElementById('decision-modal');
+    m.classList.remove('hidden');
+    document.getElementById('dec-save').onclick = function () { m.classList.add('hidden'); resolve('save'); };
+    document.getElementById('dec-discard').onclick = function () { m.classList.add('hidden'); resolve('discard'); };
+    document.getElementById('dec-cancel').onclick = function () { m.classList.add('hidden'); resolve(null); };
+  });
+}
+
+async function doSaveArchive() {
+  try {
+    var r = await api('/api/target/save', { method: 'POST', body: {} });
+    toast('已保存存档：' + (r.saved || ''));
+    await refresh();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function doSourceUpdate() {
+  if (!confirm('对当前源码执行 git pull --ff-only？')) return;
+  try {
+    var r = await api('/api/source/update', { method: 'POST', body: {} });
+    toast(r.ok ? ('源码更新成功：' + (r.head || '')) : 'git pull 失败，见返回输出');
+    if (!r.ok) alert(r.output || 'git pull 失败');
+    await refresh();
+  } catch (e) { toast(e.message, false); }
+}
+
+function renderConfig() {
+  if (!CFG) return;
+  var q = (document.getElementById('cfg-search').value || '').trim().toLowerCase();
+  var entries = CFG.entries || [];
+  var match = [];
+  for (var i = 0; i < entries.length && match.length < 300; i++) {
+    if (!q || entries[i].key.toLowerCase().indexOf(q) >= 0) match.push(entries[i]);
+  }
+  var info = document.getElementById('cfg-info');
+  info.textContent = CFG.path + ' · 共 ' + CFG.line_count + ' 行，' + entries.length + ' 个 CONFIG 项，显示 ' + match.length + ' 条' + (CFG.dirty ? ' · 未保存，改动后请点「保存到存档」' : ' · 与存档一致');
+  var rows = '';
+  for (var j = 0; j < match.length; j++) {
+    var e = match[j];
+    var v = e.value;
+    var isTri = (v === 'y' || v === 'm' || v === 'n');
+    var btns = '';
+    if (isTri) {
+      btns = '<button class="small' + (v === 'y' ? ' active' : '') + '" onclick="setConfig(\'' + esc(e.key) + '\',\'y\')">y</button> ' +
+             '<button class="small' + (v === 'm' ? ' active' : '') + '" onclick="setConfig(\'' + esc(e.key) + '\',\'m\')">m</button> ' +
+             '<button class="small' + (v === 'n' ? ' active' : '') + '" onclick="setConfig(\'' + esc(e.key) + '\',\'n\')">n</button>';
+    } else {
+      btns = '<button class="small" onclick="editConfigValue(\'' + esc(e.key) + '\')">改值</button>';
+    }
+    rows += '<tr><td class="mono">' + esc(e.key) + '</td><td class="mono">' + esc(v) + '</td><td>' + btns + '</td></tr>';
+  }
+  document.getElementById('cfg-rows').innerHTML = rows;
+}
+
+async function loadConfig() {
+  try {
+    CFG = await api('/api/config');
+    renderConfig();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function setConfig(key, value) {
+  try {
+    await api('/api/config/set', { method: 'POST', body: { key: key, value: value } });
+    await loadConfig();
+    await refresh();
+  } catch (e) { toast(e.message, false); }
+}
+
+function editConfigValue(key) {
+  var entries = (CFG && CFG.entries) || [];
+  var e = null;
+  for (var i = 0; i < entries.length; i++) if (entries[i].key === key) { e = entries[i]; break; }
+  if (!e) return;
+  var v = prompt('设置 ' + key + ' 的值（原值 ' + e.value + '）', e.value);
+  if (v === null) return;
+  setConfig(key, v);
+}
+
+async function startBuild() {
+  var args = document.getElementById('build-args').value || '';
+  try {
+    var r = await api('/api/build/start', { method: 'POST', body: { args: args } });
+    toast('已启动构建 pid=' + r.pid);
+    await refresh();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function stopBuild() {
+  if (!confirm('向正在运行的构建发送 SIGINT？')) return;
+  try {
+    var r = await api('/api/build/stop', { method: 'POST', body: {} });
+    toast('已发送中断：' + JSON.stringify(r.signaled));
+  } catch (e) { toast(e.message, false); }
+}
+
+async function pollBuildLog() {
+  if (!OV || !OV.build || !OV.build.latest) return;
+  var id = OV.build.latest.id;
+  var el = document.getElementById('build-log');
+  if (!el) return;
+  try {
+    if (buildState.id !== id) {
+      var r = await api('/api/logs/' + encodeURIComponent(id) + '?tail=200000');
+      buildState.id = id;
+      buildState.offset = r.next;
+      buildState.text = r.data || '';
+      el.textContent = buildState.text;
+      el.scrollTop = el.scrollHeight;
+    } else if (buildState.offset < (OV.build.latest.log_size || 0)) {
+      var r2 = await api('/api/logs/' + encodeURIComponent(id) + '?offset=' + buildState.offset);
+      buildState.offset = r2.next;
+      buildState.text += r2.data || '';
+      el.textContent = buildState.text;
+      el.scrollTop = el.scrollHeight;
+    }
+  } catch (e) { /* ignore during transition */ }
+}
+
+async function loadLogs() {
+  try {
+    var r = await api('/api/logs');
+    LOGS = r.logs || [];
+    var html = '<table><thead><tr><th>id</th><th>开始</th><th>结果</th><th>耗时</th><th>参数</th></tr></thead><tbody>';
+    for (var i = 0; i < LOGS.length; i++) {
+      var m = LOGS[i];
+      var st = m.success ? '成功' : (m.interrupted ? '中断' : '失败');
+      html += '<tr><td class="mono"><a href="#" onclick="openLog(\'' + esc(m.id) + '\');return false;">' + esc(m.id) + '</a></td><td>' + esc(m.started_at) + '</td><td>' + st + '</td><td>' + Math.round((m.duration_ms || 0) / 1000) + 's</td><td class="mono">' + esc((m.argv || []).slice(2).join(' ')) + '</td></tr>';
+    }
+    html += '</tbody></table>';
+    document.getElementById('logs-list').innerHTML = LOGS.length ? html : '<p class="hint" style="padding:8px">暂无构建日志</p>';
+  } catch (e) { toast(e.message, false); }
+}
+
+async function openLog(id) {
+  try {
+    var r = await api('/api/logs/' + encodeURIComponent(id) + '?tail=500000');
+    document.getElementById('logs-view').textContent = r.data || '';
+  } catch (e) { toast(e.message, false); }
+}
+
+async function loadPackagelist() {
+  try {
+    var r = await api('/api/packagelist');
+    document.getElementById('pkg-path').textContent = r.path;
+    document.getElementById('pkg-text').value = r.text || '';
+  } catch (e) { toast(e.message, false); }
+}
+
+async function savePackagelist() {
+  try {
+    await api('/api/packagelist', { method: 'POST', body: { text: document.getElementById('pkg-text').value } });
+    toast('packagelist 已保存');
+  } catch (e) { toast(e.message, false); }
+}
+
+async function doSync() {
+  try {
+    var r = await api('/api/sync', { method: 'POST', body: {} });
+    var miss = r.missing || [];
+    document.getElementById('pkg-result').textContent = miss.length ? ('缺失 ' + miss.length + ' 个：' + miss.join(', ')) : '全部找到，sync 通过';
+  } catch (e) { toast(e.message, false); }
+}
+
+async function refresh() {
+  try {
+    OV = await api('/api/overview');
+    renderOverview();
+    if (activeTab === 'build') await pollBuildLog();
+  } catch (e) {
+    toast('刷新失败: ' + e.message, false);
+  }
+}
+
+(function () {
+  var tabs = document.querySelectorAll('.tab');
+  for (var i = 0; i < tabs.length; i++) {
+    tabs[i].addEventListener('click', function () { go(this.getAttribute('data-tab')); });
+  }
+  refresh();
+  setInterval(refresh, 2000);
+})();
+</script>
+</body>
+</html>
