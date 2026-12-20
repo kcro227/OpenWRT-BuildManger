@@ -1,0 +1,12 @@
+[package]
+name = "xtask-schema"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+owbm-protocol = { path = "../owbm-protocol" }
+owbmd = { path = "../owbmd" }
+anyhow.workspace = true
+serde_json.workspace = true
+utoipa.workspace = true
+schemars.workspace = true

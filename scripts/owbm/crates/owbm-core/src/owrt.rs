@@ -43,15 +43,19 @@ impl OwrtTarget {
             return Ok(t.clone());
         }
         let parsed = Self::parse(input)?;
-        if known.iter().any(|t| t == &parsed) {
-            return Ok(parsed);
-        }
-        let avail: Vec<String> = known.iter().map(|t| t.id()).collect();
-        bail!(
-            "未知的 OpenWrt target：{}（可选：{}）",
-            input,
-            if avail.is_empty() { "无".to_string() } else { avail.join(", ") }
-        )
+        let query = input.to_ascii_lowercase();
+        let candidates: Vec<_> = known.iter()
+            .filter(|t| t.board.eq_ignore_ascii_case(&parsed.board)
+                || t.id().to_ascii_lowercase().contains(&query))
+            .take(5)
+            .map(Self::id)
+            .collect();
+        let hint = if candidates.is_empty() {
+            String::new()
+        } else {
+            format!("相近平台：{}。", candidates.join("、"))
+        };
+        bail!("未知的 OpenWrt 平台“{input}”。{hint}用 owbm target list 查看全部平台。")
     }
 }
 

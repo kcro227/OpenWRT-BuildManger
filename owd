@@ -84,7 +84,15 @@ cmd_status() {
 }
 
 cmd_owbm() { cd "$ROOT" || die "进不去 $ROOT"; ./owbm "$@"; }
-cmd_gui() { cmd_owbm gui "$@"; }
+cmd_daemon() {
+  cd "$ROOT" || die "进不去 $ROOT"
+  [ -x "$ROOT/owbmd" ] || die "未找到 $ROOT/owbmd（先执行：bash scripts/build.sh release）"
+  ./owbmd --root "$ROOT" "$@"
+}
+cmd_gui() {
+  warn "WSLg egui 已迁移为 C/S 架构，正在前台启动 owbmd 守护服务（请使用 Windows 端 owbm-desktop.exe 连接）"
+  cmd_daemon "$@"
+}
 
 cmd_build() {
   local sd; sd="$(src_dir)"
@@ -201,7 +209,8 @@ owd — OpenWrt 日常开发助手
 
   status                环境总览（目标/源码/产物/磁盘/路由器）
   owbm <args...>        透传 owbm（list/select/build/target/package/sync/custom/run）
-  gui [--port N]        启动 owbm 网页管理台（同 owbm gui）
+  daemon [owbmd 参数]   启动 owbmd 守护服务（供 Windows owbm-desktop 连接）
+  gui [owbmd 参数]      同 daemon（旧版 WSLg egui 已迁移至 owbm-desktop）
   build [make 参数]     全量构建当前目标（-j$(nproc)）
   pkg <包名> [参数]     单包编译，自动定位 package/ 或 feeds/ 下的路径
   syncpkg <包名> [子目录]  把 packages/<包名> 覆盖同步进源码树的 package/custom
@@ -219,6 +228,7 @@ main() {
   case "$cmd" in
     status) cmd_status "$@" ;;
     owbm)   cmd_owbm "$@" ;;
+    daemon) cmd_daemon "$@" ;;
     gui)    cmd_gui "$@" ;;
     build)  cmd_build "$@" ;;
     pkg)    cmd_pkg "$@" ;;

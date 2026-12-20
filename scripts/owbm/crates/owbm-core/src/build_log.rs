@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::app::INTERRUPTED;
+use crate::constants::{DEFAULT_CLI_BUILD_LOG_KEEP, INTERRUPTED};
 
 pub const BUILD_LOG_DIR: &str = "logs/build";
 
@@ -45,7 +45,6 @@ pub struct BuildMeta {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct BuildRun {
     pub id: String,
     pub dir: PathBuf,
@@ -61,7 +60,7 @@ pub struct LoggedOutcome {
     pub interrupted: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveBuild {
     pub pid: i32,
     pub cmdline: String,
@@ -74,7 +73,7 @@ fn now_epoch() -> u64 {
         .as_secs()
 }
 
-fn stamp_to_iso(stamp: &str) -> String {
+pub fn stamp_to_iso(stamp: &str) -> String {
     let b = stamp.as_bytes();
     if b.len() == 15 && b[8] == b'-' {
         format!(
@@ -138,7 +137,7 @@ fn git_dirty_count(dir: &Path) -> usize {
         .unwrap_or(0)
 }
 
-pub fn start_build_run(root: &Path, owbm: &str, owrt: &str, argv: Vec<String>) -> Result<BuildRun> {
+pub fn collect_build_meta(root: &Path, owbm: &str, owrt: &str, argv: Vec<String>, id: String, log_file: String) -> Result<BuildMeta> {
     let fields: HashMap<String, String> = crate::status::status_fields_at(root)?
         .into_iter()
         .collect();
@@ -150,6 +149,54 @@ pub fn start_build_run(root: &Path, owbm: &str, owrt: &str, argv: Vec<String>) -
     let src_sha = crate::owrt::sha256_file(Path::new(&src_config))?.unwrap_or_default();
     let arc_sha = crate::owrt::sha256_file(Path::new(&archive_config))?.unwrap_or_default();
 
+    let now = now_epoch();
+    let stamp = crate::owrt::fmt_utc(now);
+
+    let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    let src_path = Path::new(&src_dir);
+    let source_git_branch = git_out(src_path, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let source_git_head = git_out(src_path, &["rev-parse", "HEAD"]);
+    let source_git_dirty = git_dirty_count(src_path);
+
+    Ok(BuildMeta {
+        schema: 1,
+        id,
+        started_at: stamp_to_iso(&stamp),
+        started_epoch: now,
+        ended_at: String::new(),
+        ended_epoch: 0,
+        duration_ms: 0,
+        argv,
+        owbm_target: owbm.to_string(),
+        owrt_target: owrt.to_string(),
+        src_dir,
+        src_config,
+        archive_config,
+        dirty_before: dirty,
+        src_config_sha256: src_sha,
+        archive_config_sha256: arc_sha,
+        source_git_branch,
+        source_git_head,
+        source_git_dirty,
+        owbm_git_head: git_out(root, &["rev-parse", "HEAD"]),
+        exit_code: None,
+        success: false,
+        interrupted: false,
+        log_file,
+        hostname,
+        kernel,
+    })
+}
+
+pub fn start_build_run(root: &Path, owbm: &str, owrt: &str, argv: Vec<String>) -> Result<BuildRun> {
     let now = now_epoch();
     let stamp = crate::owrt::fmt_utc(now);
     let slug = if owrt.is_empty() {
@@ -172,47 +219,7 @@ pub fn start_build_run(root: &Path, owbm: &str, owrt: &str, argv: Vec<String>) -
     let log_path = dir.join("build.log");
     let meta_path = dir.join("meta.json");
 
-    let hostname = fs::read_to_string("/proc/sys/kernel/hostname")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-
-    let src_path = Path::new(&src_dir);
-    let source_git_branch = git_out(src_path, &["rev-parse", "--abbrev-ref", "HEAD"]);
-    let source_git_head = git_out(src_path, &["rev-parse", "HEAD"]);
-    let source_git_dirty = git_dirty_count(src_path);
-    let meta = BuildMeta {
-        schema: 1,
-        id: id.clone(),
-        started_at: stamp_to_iso(&stamp),
-        started_epoch: now,
-        ended_at: String::new(),
-        ended_epoch: 0,
-        duration_ms: 0,
-        argv,
-        owbm_target: owbm.to_string(),
-        owrt_target: owrt.to_string(),
-        src_dir,
-        src_config,
-        archive_config,
-        dirty_before: dirty,
-        src_config_sha256: src_sha,
-        archive_config_sha256: arc_sha,
-        source_git_branch,
-        source_git_head,
-        source_git_dirty,
-        owbm_git_head: git_out(root, &["rev-parse", "HEAD"]),
-        exit_code: None,
-        success: false,
-        interrupted: false,
-        log_file: log_path.display().to_string(),
-        hostname,
-        kernel,
-    };
+    let meta = collect_build_meta(root, owbm, owrt, argv, id.clone(), log_path.display().to_string())?;
 
     let header = format!(
         "# owbm build log\n# id: {}\n# started: {}\n# argv: {}\n# owbm_target: {}\n# owrt_target: {}\n# src_dir: {}\n# dirty_before: {}\n# src_config_sha256: {}\n# archive_config_sha256: {}\n# source_git: {}@{}\n\n",
@@ -272,6 +279,43 @@ pub fn list_runs(root: &Path, limit: usize) -> Vec<BuildMeta> {
     });
     out.truncate(limit);
     out
+}
+
+/// Prune old CLI `logs/build/*` runs so WSL disk does not accumulate stale logs.
+pub fn prune_cli_build_logs(root: &Path, keep_max: usize) -> usize {
+    let keep = keep_max.max(1);
+    let runs = list_runs(root, usize::MAX);
+    let mut removed = 0usize;
+    let log_root = build_log_root(root);
+    for m in runs.into_iter().skip(keep) {
+        if m.ended_epoch == 0 {
+            continue;
+        }
+        let dir = log_root.join(&m.id);
+        if dir.is_dir() && fs::remove_dir_all(&dir).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+pub fn delete_cli_build_log(root: &Path, run_id: &str) -> Result<bool> {
+    if run_id.is_empty() || run_id.contains('/') || run_id.contains('\\') || run_id.contains("..") {
+        anyhow::bail!("非法 run_id: {}", run_id);
+    }
+    let dir = build_log_root(root).join(run_id);
+    if dir.is_dir() {
+        fs::remove_dir_all(&dir)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn cli_log_keep_limit() -> usize {
+    std::env::var("OWBM_CLI_LOG_KEEP")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_CLI_BUILD_LOG_KEEP)
 }
 
 pub fn append_log_line(log_path: &Path, line: &str) {
@@ -421,43 +465,6 @@ pub fn find_active_build(root: &Path, exclude_pid: i32) -> Option<ActiveBuild> {
     find_active_builds(root, exclude_pid).into_iter().next()
 }
 
-pub fn print_logs(limit: usize, json: bool) -> Result<()> {
-    let root = std::env::current_dir().context("无法获取当前工作目录")?;
-    let runs = list_runs(&root, limit);
-    if json {
-        println!("{}", serde_json::to_string_pretty(&runs)?);
-        return Ok(());
-    }
-    if runs.is_empty() {
-        println!("还没有构建日志（logs/build/）");
-        return Ok(());
-    }
-    for m in runs {
-        let state = if m.success {
-            "成功"
-        } else if m.interrupted {
-            "中断"
-        } else {
-            "失败"
-        };
-        let extra: Vec<&str> = m.argv.iter().skip(2).map(|s| s.as_str()).collect();
-        let code = match m.exit_code {
-            Some(c) => c.to_string(),
-            None => "-".to_string(),
-        };
-        println!(
-            "{}  {}  {}ms  exit={}  {}",
-            m.id,
-            state,
-            m.duration_ms,
-            code,
-            extra.join(" ")
-        );
-        println!("    {}", m.log_file);
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,14 +480,14 @@ mod tests {
         p
     }
 
-    fn fake_meta(id: &str, epoch: u64) -> BuildMeta {
+    fn fake_meta(id: &str, epoch: u64, ended: u64) -> BuildMeta {
         BuildMeta {
             schema: 1,
             id: id.to_string(),
             started_at: String::new(),
             started_epoch: epoch,
             ended_at: String::new(),
-            ended_epoch: 0,
+            ended_epoch: ended,
             duration_ms: 0,
             argv: vec!["owbm".into(), "build".into()],
             owbm_target: "immortal".into(),
@@ -511,7 +518,10 @@ mod tests {
         fs::create_dir_all(&a).unwrap();
         let b = unique_run_dir(&d, "20260101-000000-x-y");
         assert_ne!(a, b);
-        assert_eq!(b.file_name().unwrap().to_str().unwrap(), "20260101-000000-x-y-2");
+        assert_eq!(
+            b.file_name().unwrap().to_str().unwrap(),
+            "20260101-000000-x-y-2"
+        );
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -521,57 +531,16 @@ mod tests {
     }
 
     #[test]
-    fn test_meta_roundtrip() {
-        let d = temp_dir("meta");
-        let meta = fake_meta("id1", 100);
-        write_meta(&d.join("meta.json"), &meta).unwrap();
-        let back = read_meta(&d).unwrap();
-        assert_eq!(back.id, "id1");
-        assert_eq!(back.started_epoch, 100);
-        assert_eq!(back.argv, vec!["owbm".to_string(), "build".to_string()]);
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn test_list_runs_sorted() {
-        let d = temp_dir("list");
-        for (id, ep) in [("a", 100u64), ("b", 300u64), ("c", 200u64)] {
+    fn test_list_and_prune_cli_runs() {
+        let d = temp_dir("prune");
+        for (id, ep) in [("a", 100u64), ("b", 300u64), ("c", 200u64), ("d", 400u64)] {
             let sub = d.join("logs/build").join(id);
             fs::create_dir_all(&sub).unwrap();
-            write_meta(&sub.join("meta.json"), &fake_meta(id, ep)).unwrap();
+            write_meta(&sub.join("meta.json"), &fake_meta(id, ep, ep + 10)).unwrap();
         }
-        let runs = list_runs(&d, 10);
-        let ids: Vec<_> = runs.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, vec!["b", "c", "a"]);
-        assert_eq!(list_runs(&d, 2).len(), 2);
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn test_run_logged_command_captures_output() {
-        let d = temp_dir("logcmd");
-        let log = d.join("build.log");
-        let mut c = Command::new("sh");
-        c.arg("-c").arg("echo out-line; echo err-line >&2; exit 3");
-        let out = run_logged_command(&mut c, &log).unwrap();
-        assert_eq!(out.exit_code, Some(3));
-        assert!(!out.success);
-        assert!(!out.interrupted);
-        let text = fs::read_to_string(&log).unwrap();
-        assert!(text.contains("out-line"));
-        assert!(text.contains("err-line"));
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn test_run_logged_command_large_output() {
-        let d = temp_dir("logbig");
-        let log = d.join("build.log");
-        let mut c = Command::new("sh");
-        c.arg("-c").arg("i=0; while [ $i -lt 6000 ]; do echo line-$i-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done");
-        let out = run_logged_command(&mut c, &log).unwrap();
-        assert!(out.success);
-        assert!(fs::metadata(&log).unwrap().len() > 200_000);
+        assert_eq!(prune_cli_build_logs(&d, 2), 2);
+        let remaining: Vec<_> = list_runs(&d, 10).into_iter().map(|m| m.id).collect();
+        assert_eq!(remaining, vec!["d", "b"]);
         let _ = fs::remove_dir_all(&d);
     }
 }

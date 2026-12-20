@@ -1,0 +1,549 @@
+{
+  "protocol_version": "1.1.0",
+  "pty_control": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "oneOf": [
+      {
+        "properties": {
+          "cols": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "rows": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "resize"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "cols",
+          "rows",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "type": {
+            "enum": [
+              "exit"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "PtyControlMessage"
+  },
+  "server_event": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {
+      "ExternalLockInfo": {
+        "properties": {
+          "cmdline": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "log_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "string"
+          },
+          "pid": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "started_epoch": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "task_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cmdline",
+          "kind",
+          "owner",
+          "pid",
+          "started_epoch"
+        ],
+        "type": "object"
+      },
+      "HostMetricsDto": {
+        "properties": {
+          "cpu_cores": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "cpu_percent": {
+            "format": "float",
+            "type": "number"
+          },
+          "disk_free_gb": {
+            "format": "double",
+            "type": "number"
+          },
+          "disk_total_gb": {
+            "format": "double",
+            "type": "number"
+          },
+          "load_avg_1m": {
+            "format": "float",
+            "type": "number"
+          },
+          "mem_total_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "mem_used_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "swap_total_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "swap_used_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "zram_total_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "zram_used_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_cores",
+          "cpu_percent",
+          "disk_free_gb",
+          "disk_total_gb",
+          "load_avg_1m",
+          "mem_total_mb",
+          "mem_used_mb",
+          "swap_total_mb",
+          "swap_used_mb",
+          "zram_total_mb",
+          "zram_used_mb"
+        ],
+        "type": "object"
+      },
+      "LogEntryDto": {
+        "properties": {
+          "level": {
+            "$ref": "#/definitions/LogLevelDto"
+          },
+          "seq": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "stream": {
+            "$ref": "#/definitions/LogStreamDto"
+          },
+          "text": {
+            "type": "string"
+          },
+          "ts_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "level",
+          "seq",
+          "stream",
+          "text",
+          "ts_ms"
+        ],
+        "type": "object"
+      },
+      "LogLevelDto": {
+        "enum": [
+          "info",
+          "warn",
+          "error"
+        ],
+        "type": "string"
+      },
+      "LogStreamDto": {
+        "enum": [
+          "stdout",
+          "stderr",
+          "system"
+        ],
+        "type": "string"
+      },
+      "TaskSummary": {
+        "properties": {
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "ended_epoch": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "final_seq": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "interrupted": {
+            "type": "boolean"
+          },
+          "owbm_target": {
+            "type": "string"
+          },
+          "owrt_target": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "started_epoch": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "task_kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "duration_ms",
+          "ended_epoch",
+          "final_seq",
+          "interrupted",
+          "owbm_target",
+          "owrt_target",
+          "run_id",
+          "started_epoch",
+          "status",
+          "success",
+          "task_kind",
+          "title",
+          "total_bytes",
+          "truncated"
+        ],
+        "type": "object"
+      }
+    },
+    "oneOf": [
+      {
+        "properties": {
+          "active_task": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/TaskSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_lock": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExternalLockInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "host_metrics": {
+            "$ref": "#/definitions/HostMetricsDto"
+          },
+          "type": {
+            "enum": [
+              "snapshot"
+            ],
+            "type": "string"
+          },
+          "unacked_runs": {
+            "items": {
+              "$ref": "#/definitions/TaskSummary"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "host_metrics",
+          "type",
+          "unacked_runs"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "task": {
+            "$ref": "#/definitions/TaskSummary"
+          },
+          "type": {
+            "enum": [
+              "task_started"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "task",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "duration_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "step_index": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "step_name": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "task_step_changed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "duration_ms",
+          "run_id",
+          "status",
+          "step_index",
+          "step_name",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/definitions/LogEntryDto"
+            },
+            "type": "array"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "task_log_batch"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "entries",
+          "run_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "task": {
+            "$ref": "#/definitions/TaskSummary"
+          },
+          "type": {
+            "enum": [
+              "task_finished"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "task",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/ExternalLockInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "enum": [
+              "external_build_status"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "external_build_log_batch"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "lines",
+          "task_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "metrics": {
+            "$ref": "#/definitions/HostMetricsDto"
+          },
+          "type": {
+            "enum": [
+              "host_metrics"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "metrics",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "workspace_changed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "type"
+        ],
+        "type": "object"
+      },
+      {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "daemon_shutting_down"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "type"
+        ],
+        "type": "object"
+      }
+    ],
+    "title": "ServerEvent"
+  }
+}

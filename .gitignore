@@ -1,8 +1,10 @@
 # Rust build output (scripts/target, etc.)
 target/
 
-# owbm binary produced by build.sh
+# owbm / owbmd binaries produced by build.sh & runtime lock/spool dir
 /owbm
+/owbmd
+/.owbm/
 
 # OpenWrt .config generated in the project root
 /.config
