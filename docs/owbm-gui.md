@@ -5,7 +5,7 @@
   - `owbm`：零服务依赖的原生终端 CLI，直接调用 `owbm-core`，完整保留全部终端子命令与原生 TTY 体验。
   - `owbmd`：轻量 HTTP/JSON REST + WebSocket + PTY 守护服务，供 Windows 客户端或远端客户端连接；已彻底移除旧版 WSLg `eframe`/`egui` 图形依赖。
 - **Windows 桌面客户端**（独立仓库 `owbm-desktop`，`.NET 11 + Avalonia UI 12 + FluentAvalonia 3`）：
-  - 原生 Fluent 2 / Mica 桌面工作台，支持自动经 `wsl.exe` 拉起本机 `owbmd` 或连接远端 Linux 构建机。
+  - VS Code 经典双栏桌面工作台（48px 活动栏 + 可拖动吸附折叠主侧栏），支持自动经 `wsl.exe` 拉起本机 `owbmd` 或连接远端 Linux 构建机。
 
 ## 编译服务端
 
@@ -78,7 +78,7 @@ ssh -L 27410:127.0.0.1:27410 user@build-serve
 - **五阶段构建与流水线**：源码/Feeds/配置/Download/编译五阶段操作栏与 PreBuild / PostBuild 钩子；自定义脚本编辑与多步骤可视化流水线编排及模板导入。
 - **软件包中心**：自定义包源（`git ls-remote` 查更新/同步/原文编辑）、平台 `packagelist.txt` 可视化与原文双视图 + 缺包检查、源码 `package/custom/` 已安装包过期提示与覆盖重装。
 - **日志与固件 + 底部多标签 PTY 终端**：本地历史日志检索/级别筛选/错误行跳转、Explorer 打开 WSL 固件目录与复制到 Windows；底部常驻实时日志抽屉与多标签交互式 PTY 终端（支持 `vim`/`htop`/`make menuconfig`）。
-- **路由器 SSH 安全部署**：Windows 客户端直接经 `SSH.NET` + DPAPI 凭据连接局域网路由器 IP，执行机型与 `/tmp` 空间预检、SFTP 进度上传、远端 `sha256sum` 强校验（不符自动删远端文件）、`sysupgrade -T` 干跑验证、二次确认刷机及重启恢复自动探活。
+- **路由器 SSH 安全部署**：Windows 客户端直接经 `SSH.NET` + DPAPI 凭据连接局域网路由器 IP，执行机型与 `/tmp` 空间预检、SFTP / SCP / 通用 SSH 管道三层自动回退进度上传、远端 `sha256sum` 强校验（不符自动删远端文件）、`sysupgrade -T` 干跑验证、二次确认刷机及重启恢复自动探活。
 
 ## 跨语言协议契约
 
