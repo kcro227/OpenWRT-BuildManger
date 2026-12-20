@@ -1,4 +1,4 @@
-# OpenWRT-Builder (`owbm` / `owbmd`)
+# OpenWRT-BuildManger (`owbm` / `owbmd`)
 
 > 面向 **OpenWrt / ImmortalWrt** 的多源码、多硬件平台构建与配置管理系统（Rust C/S 架构服务端 + 终端 CLI），配套 Windows 原生桌面客户端 [**OWBM-DeaskTop**](https://github.com/kcro227/OWBM-DeaskTop)。
 
@@ -85,7 +85,7 @@
 环境要求：Rust 稳定版工具链（`cargo` / `rustc`）及常规 OpenWrt 编译依赖。
 
 ```bash
-git clone -b rust https://github.com/kcro227/OpenWRT-Builder.git /home/ikun/openwrt
+git clone -b rust https://github.com/kcro227/OpenWRT-BuildManger.git /home/ikun/openwrt
 cd /home/ikun/openwrt
 
 # 编译 Release 版本并原子安装 ./owbm 与 ./owbmd
