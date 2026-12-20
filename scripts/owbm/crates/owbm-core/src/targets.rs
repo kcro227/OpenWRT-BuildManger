@@ -9,7 +9,6 @@ use crate::config::{
 };
 use crate::constants::{CONFIG_FILE, CONFIG_TARGET_KEY, SRCS_DIR, SourceConfig, TARGETS_DIR};
 use crate::owrt::{archive_config, detect_from_config, is_dirty, scan_owrt_targets, OwrtTarget};
-use crate::packages::ensure_feed_config_file_at;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ExportManifest {
@@ -109,6 +108,15 @@ pub fn target_add_at(
                 target_dir.display()
             )
         })?;
+        let custom_dir = target_dir.join("custom");
+        if let Ok(rd) = fs::read_dir(&custom_dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    crate::pipeline::ensure_script_executable(&p);
+                }
+            }
+        }
     } else {
         fs::create_dir_all(target_dir.join("custom")).context("创建目标自定义脚本目录失败")?;
         fs::create_dir_all(target_dir.join("resource")).context("创建目标 resource 目录失败")?;
@@ -194,122 +202,21 @@ pub fn select_source_target_at(root: &Path, name: &str) -> Result<bool> {
 }
 
 pub fn export_targets_at(root: &Path, output: &Path) -> Result<ExportManifest> {
-    let export_root = if output.is_absolute() {
-        output.to_path_buf()
-    } else {
-        root.join(output)
-    };
-    if export_root.exists() && export_root.is_file() {
-        anyhow::bail!("导出路径 '{}' 不能是文件", export_root.display());
-    }
-    if export_root.exists() {
-        fs::remove_dir_all(&export_root).context("清理已有导出目录失败")?;
-    }
-    fs::create_dir_all(&export_root).context("创建导出目录失败")?;
-
-    let package_src = ensure_feed_config_file_at(root)?;
-
-    let target_root = root.join(TARGETS_DIR);
-    let mut target_names = Vec::new();
-    if target_root.exists() {
-        for entry in fs::read_dir(&target_root).context("读取目标目录失败")? {
-            let entry = entry.context("读取目标目录项失败")?;
-            let file_type = entry.file_type().context("读取目标目录项类型失败")?;
-            if file_type.is_dir() {
-                if let Some(name) = entry.file_name().to_str() {
-                    if name != "default" {
-                        target_names.push(name.to_string());
-                    }
-                }
-            }
-        }
-    }
-    target_names.sort();
-
-    let packages_dir = export_root.join("packages");
-    fs::create_dir_all(&packages_dir).context("创建 packages 导出目录失败")?;
-    fs::copy(&package_src, packages_dir.join("feeds.config")).with_context(|| {
-        format!(
-            "复制 '{}' 到 '{}' 失败",
-            package_src.display(),
-            packages_dir.join("feeds.config").display()
-        )
-    })?;
-
-    let export_targets_dir = export_root.join("targets");
-    fs::create_dir_all(&export_targets_dir).context("创建 targets 导出目录失败")?;
-    for name in &target_names {
-        let src_dir = target_root.join(name);
-        let dst_dir = export_targets_dir.join(name);
-        copy_dir_all(&src_dir, &dst_dir).with_context(|| format!("导出目标 '{}' 失败", name))?;
-    }
-
-    let manifest = ExportManifest {
-        version: 1,
-        package_config: "packages/feeds.config".to_string(),
-        targets: target_names,
-    };
-    let manifest_path = export_root.join("manifest.json");
-    let manifest_content =
-        serde_json::to_string_pretty(&manifest).context("序列化导出清单失败")?;
-    fs::write(&manifest_path, manifest_content).context("写入导出清单失败")?;
+    let (_, manifest) = crate::backup::export_backup_at(root, &output.to_string_lossy())?;
     Ok(manifest)
 }
 
 pub fn import_targets_at(root: &Path, input: &Path) -> Result<ExportManifest> {
-    let import_root = if input.is_absolute() {
-        input.to_path_buf()
-    } else {
-        root.join(input)
-    };
-    if !import_root.exists() {
-        anyhow::bail!("导入目录 '{}' 不存在", import_root.display());
-    }
-    let manifest_path = import_root.join("manifest.json");
-    if !manifest_path.exists() {
-        anyhow::bail!(
-            "导入目录 '{}' 中没有 manifest.json，无法恢复配置",
-            import_root.display()
-        );
-    }
-
-    let manifest: ExportManifest = serde_json::from_str(
-        &fs::read_to_string(&manifest_path).context("读取导出清单失败")?,
-    )
-    .context("解析导出清单失败")?;
-
-    let package_src = import_root.join(&manifest.package_config);
-    if !package_src.exists() {
-        anyhow::bail!("导入目录中缺少包源配置文件 '{}'", package_src.display());
-    }
-    let package_dst = root.join("packages").join("feeds.config");
-    if let Some(parent) = package_dst.parent() {
-        fs::create_dir_all(parent).context("创建 packages 目录失败")?;
-    }
-    fs::copy(&package_src, &package_dst).with_context(|| {
-        format!(
-            "复制 '{}' 到 '{}' 失败",
-            package_src.display(),
-            package_dst.display()
-        )
-    })?;
-
-    let target_root = root.join(TARGETS_DIR);
-    let import_targets_dir = import_root.join("targets");
-    if import_targets_dir.exists() {
-        for target_name in &manifest.targets {
-            let src_dir = import_targets_dir.join(target_name);
-            let dst_dir = target_root.join(target_name);
-            if dst_dir.exists() {
-                fs::remove_dir_all(&dst_dir)
-                    .with_context(|| format!("删除旧目标 '{}' 失败", dst_dir.display()))?;
-            }
-            copy_dir_all(&src_dir, &dst_dir)
-                .with_context(|| format!("导入目标 '{}' 失败", target_name))?;
-        }
-    }
-
-    Ok(manifest)
+    let summary = crate::backup::import_backup_with_options(
+        root,
+        &input.to_string_lossy(),
+        &crate::backup::ImportOptions::default(),
+    )?;
+    Ok(ExportManifest {
+        version: summary.version,
+        package_config: summary.package_config,
+        targets: summary.imported_targets,
+    })
 }
 
 fn backup_path(src_dir: &Path, current: Option<&OwrtTarget>, target: &OwrtTarget) -> PathBuf {

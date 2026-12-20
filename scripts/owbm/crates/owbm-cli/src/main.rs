@@ -153,13 +153,30 @@ enum PackageAction {
 
 #[derive(Args, Debug)]
 struct ExportArgs {
+    /// 导出目录或压缩包路径（支持 .zip / .tar.gz / Windows 路径）
     #[arg(default_value = "backup/owbm-export")]
     output: String,
 }
 
 #[derive(Args, Debug)]
 struct ImportArgs {
+    /// 导入目录、manifest.json 或压缩包路径（支持 .zip / .tar.gz / Windows 路径）
     input: String,
+    /// 仅导入指定源码目标（可逗号分隔或重复传入）
+    #[arg(long = "targets", value_delimiter = ',')]
+    targets: Vec<String>,
+    /// 跳过导入 packages/feeds.config
+    #[arg(long)]
+    skip_feeds: bool,
+    /// 合并模式导入 feeds.config（保留现有包源，仅追加新增项）
+    #[arg(long)]
+    merge_feeds: bool,
+    /// 目标已存在时的冲突策略：overwrite | merge | skip
+    #[arg(long, default_value = "overwrite")]
+    conflict: String,
+    /// 仅预览备份内容，不写入任何文件
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Args, Debug)]
@@ -173,7 +190,14 @@ fn dispatch(command: Command) -> Result<()> {
         Command::List => cli_ops::list_targets(),
         Command::Select => cli_ops::select_interactive(),
         Command::Export(args) => cli_ops::export_targets(&args.output),
-        Command::Import(args) => cli_ops::import_targets(&args.input),
+        Command::Import(args) => cli_ops::import_targets_ex(
+            &args.input,
+            &args.targets,
+            args.skip_feeds,
+            args.merge_feeds,
+            &args.conflict,
+            args.dry_run,
+        ),
         Command::Target(action) => match action {
             TargetAction::Add { name } => cli_ops::target_add(&name),
             TargetAction::Remove { name } => cli_ops::target_remove(&name),
@@ -191,7 +215,14 @@ fn dispatch(command: Command) -> Result<()> {
                 cli_ops::target_list(filter.as_deref(), archived, plain)
             }
             TargetAction::Export(args) => cli_ops::export_targets(&args.output),
-            TargetAction::Import(args) => cli_ops::import_targets(&args.input),
+            TargetAction::Import(args) => cli_ops::import_targets_ex(
+                &args.input,
+                &args.targets,
+                args.skip_feeds,
+                args.merge_feeds,
+                &args.conflict,
+                args.dry_run,
+            ),
         },
         Command::Package(action) => match action {
             PackageAction::Feed { feeds } => cli_ops::package_feed(&feeds),

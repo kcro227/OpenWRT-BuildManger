@@ -892,6 +892,47 @@
         }
       }
     },
+    "/api/v1/packages/feeds/{name}": {
+      "delete": {
+        "tags": [
+          "packages"
+        ],
+        "operationId": "delete_package_feed",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Feed name in feeds.config",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed feed entry from feeds.config",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageFeedsResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Workspace write locked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/packages/install": {
       "post": {
         "tags": [
@@ -1213,6 +1254,99 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PlatformsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platforms/config/export": {
+      "get": {
+        "tags": [
+          "platforms"
+        ],
+        "operationId": "get_export_dotconfig",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "description": "active (default) or archive",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Optional platform ID (e.g. mediatek/filogic)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exported OpenWrt .config text"
+          }
+        }
+      }
+    },
+    "/api/v1/platforms/config/import": {
+      "post": {
+        "tags": [
+          "platforms"
+        ],
+        "operationId": "post_import_dotconfig",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDotConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Imported single-platform OpenWrt .config",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportDotConfigResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platforms/config/preview": {
+      "post": {
+        "tags": [
+          "platforms"
+        ],
+        "operationId": "post_preview_dotconfig",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DotConfigPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Preview OpenWrt .config before importing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DotConfigPreviewResponse"
                 }
               }
             }
@@ -1667,7 +1801,7 @@
         },
         "responses": {
           "200": {
-            "description": "Exported targets backup",
+            "description": "Exported targets backup (directory, .zip, or .tar.gz)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1675,6 +1809,30 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/source-targets/export/archive": {
+      "get": {
+        "tags": [
+          "source-targets"
+        ],
+        "operationId": "download_export_archive",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "description": "Archive format: zip (default) or tar.gz",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exported owbm backup archive binary"
           }
         }
       }
@@ -1689,7 +1847,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ExportImportRequest"
+                "$ref": "#/components/schemas/ImportTargetsRequest"
               }
             }
           },
@@ -1702,6 +1860,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ExportManifestDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/source-targets/import/preview": {
+      "post": {
+        "tags": [
+          "source-targets"
+        ],
+        "operationId": "preview_import_source_targets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Preview targets backup from directory or archive path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreviewResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/source-targets/import/upload-preview": {
+      "post": {
+        "tags": [
+          "source-targets"
+        ],
+        "operationId": "upload_preview_import_source_targets",
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "query",
+            "description": "Original archive filename (.zip or .tar.gz)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Staged uploaded backup archive and returned preview",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportPreviewResponse"
                 }
               }
             }
@@ -2382,6 +2601,70 @@
           }
         }
       },
+      "DotConfigPreviewRequest": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "DotConfigPreviewResponse": {
+        "type": "object",
+        "required": [
+          "line_count",
+          "enabled_y_count",
+          "module_m_count",
+          "current_owbm_target",
+          "archive_exists",
+          "is_valid_config",
+          "warnings"
+        ],
+        "properties": {
+          "archive_exists": {
+            "type": "boolean"
+          },
+          "current_owbm_target": {
+            "type": "string"
+          },
+          "current_platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detected_platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled_y_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "is_valid_config": {
+            "type": "boolean"
+          },
+          "line_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "module_m_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "ExportImportRequest": {
         "type": "object",
         "required": [
@@ -2401,8 +2684,43 @@
           "targets"
         ],
         "properties": {
+          "feeds_added_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "feeds_imported": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "normalized_scripts": {
+            "type": "integer",
+            "minimum": 0
+          },
           "package_config": {
             "type": "string"
+          },
+          "resolved_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selected_target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skipped_targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "targets": {
             "type": "array",
@@ -2610,6 +2928,13 @@
           }
         }
       },
+      "FeedsConflictModeDto": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "overwrite"
+        ]
+      },
       "GitSummaryDto": {
         "type": "object",
         "required": [
@@ -2771,6 +3096,217 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "ImportDotConfigRequest": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "apply_to_src": {
+            "type": "boolean"
+          },
+          "content": {
+            "type": "string"
+          },
+          "save_archive": {
+            "type": "boolean"
+          },
+          "target_platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ImportDotConfigResponse": {
+        "type": "object",
+        "required": [
+          "ok",
+          "owbm_target",
+          "platform",
+          "applied_to_src",
+          "saved_archive",
+          "message"
+        ],
+        "properties": {
+          "applied_to_src": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "owbm_target": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "saved_archive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ImportPreviewResponse": {
+        "type": "object",
+        "required": [
+          "version",
+          "source_kind",
+          "resolved_path",
+          "has_feeds_config",
+          "feeds_count",
+          "new_feeds_count",
+          "feeds_differs",
+          "targets"
+        ],
+        "properties": {
+          "feeds_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "feeds_differs": {
+            "type": "boolean"
+          },
+          "has_feeds_config": {
+            "type": "boolean"
+          },
+          "new_feeds_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "resolved_path": {
+            "type": "string"
+          },
+          "source_kind": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportTargetPreviewDto"
+            }
+          },
+          "upload_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ImportTargetPreviewDto": {
+        "type": "object",
+        "required": [
+          "name",
+          "exists_locally",
+          "has_source_json",
+          "source_url",
+          "source_revision",
+          "archived_platforms",
+          "custom_scripts",
+          "has_pipelines",
+          "patch_count"
+        ],
+        "properties": {
+          "archived_platforms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "custom_scripts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exists_locally": {
+            "type": "boolean"
+          },
+          "has_pipelines": {
+            "type": "boolean"
+          },
+          "has_source_json": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "patch_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_revision": {
+            "type": "string"
+          },
+          "source_url": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportTargetsRequest": {
+        "type": "object",
+        "properties": {
+          "feeds_mode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FeedsConflictModeDto"
+              }
+            ]
+          },
+          "import_feeds": {
+            "type": "boolean"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "select_target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_conflict": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TargetConflictModeDto"
+              }
+            ]
+          },
+          "targets": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "upload_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -4552,6 +5088,14 @@
             }
           }
         }
+      },
+      "TargetConflictModeDto": {
+        "type": "string",
+        "enum": [
+          "overwrite",
+          "merge",
+          "skip"
+        ]
       },
       "TaskLogsResponse": {
         "type": "object",

@@ -6,11 +6,11 @@ use owbm_core::config::{get_current_owrt_target_at, get_current_target_at};
 use owbm_core::constants::{PACKAGES_DIR, TARGETS_DIR};
 use owbm_core::owrt::archive_packagelist;
 use owbm_core::packages::{
-    append_feed_entry_at, check_feed_update, ensure_feed_config_file_at, feed_config_path_at,
+    append_feed_entry_at, check_feed_update_at, ensure_feed_config_file_at, feed_config_path_at,
     install_package_to_custom, list_installed_custom_packages, parse_packagelist_entries,
-    read_packagelist, remove_custom_package, remove_packagelist_line, scan_package_feeds,
-    set_package_in_packagelist, sync_check, toggle_packagelist_line, FeedStatusInfo,
-    FeedUpdateCheck, InstalledCustomPkg, PackageListState,
+    read_packagelist, remove_custom_package, remove_feed_entry_at, remove_packagelist_line,
+    scan_package_feeds, set_package_in_packagelist, sync_check_for_target,
+    toggle_packagelist_line, FeedStatusInfo, FeedUpdateCheck, InstalledCustomPkg, PackageListState,
 };
 use owbm_protocol::events::ServerEvent;
 use owbm_protocol::packages_dto::{
@@ -185,6 +185,37 @@ pub async fn put_package_feeds_raw(
 }
 
 #[utoipa::path(
+    delete,
+    path = "/api/v1/packages/feeds/{name}",
+    tag = "packages",
+    params(("name" = String, Path, description = "Feed name in feeds.config")),
+    responses(
+        (status = 200, description = "Removed feed entry from feeds.config", body = PackageFeedsResponse),
+        (status = 409, description = "Workspace write locked", body = ApiError)
+    )
+)]
+pub async fn delete_package_feed(
+    State(state): State<Arc<AppState>>,
+    AxumPath(name): AxumPath<String>,
+) -> ApiResult<PackageFeedsResponse> {
+    ensure_writable(&state).map_err(conflict)?;
+    let root = state.workspace_root.clone();
+    let name_bg = name.clone();
+    let resp = tokio::task::spawn_blocking(move || -> anyhow::Result<PackageFeedsResponse> {
+        remove_feed_entry_at(&root, &name_bg)?;
+        build_feeds_response(&root)
+    })
+    .await
+    .map_err(bad_request)?
+    .map_err(|e| bad_request(format!("{e:#}")))?;
+
+    state.emit(ServerEvent::WorkspaceChanged {
+        reason: format!("package_feed_removed:{name}"),
+    });
+    Ok(Json(resp))
+}
+
+#[utoipa::path(
     post,
     path = "/api/v1/packages/feeds/check-updates",
     tag = "packages",
@@ -210,9 +241,10 @@ pub async fn post_check_feed_updates(
 
         let mut handles = Vec::new();
         for info in selected {
+            let root_for_thread = root.clone();
             handles.push(std::thread::spawn(move || {
                 let name = info.name.clone();
-                let chk = check_feed_update(&info);
+                let chk = check_feed_update_at(&root_for_thread, &info);
                 match chk {
                     FeedUpdateCheck::Unchecked | FeedUpdateCheck::Checking => FeedUpdateResultDto {
                         name,
@@ -379,8 +411,8 @@ pub async fn get_package_sync_check(
 ) -> ApiResult<PackageSyncCheckResponse> {
     let root = state.workspace_root.clone();
     let missing = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<String>> {
-        let (_, path, _) = current_packagelist_path(&root)?;
-        sync_check(&root, &path)
+        let (owbm, path, _) = current_packagelist_path(&root)?;
+        sync_check_for_target(&root, Some(&owbm), &path)
     })
     .await
     .map_err(bad_request)?

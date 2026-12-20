@@ -106,20 +106,27 @@ pub fn append_packagelist(path: &Path, pkgs: &[String]) -> Result<usize> {
     Ok(to_add.len())
 }
 
-fn package_exists(project_root: &Path, name: &str) -> Result<bool> {
-    let base = name.rsplit('/').next().unwrap_or(name);
-    let packages_dir = project_root.join(PACKAGES_DIR);
-    for cand in [packages_dir.join(name), packages_dir.join(base)] {
-        if cand.exists() {
-            return Ok(true);
-        }
+fn package_exists_for_target(project_root: &Path, owbm_target: Option<&str>, name: &str) -> Result<bool> {
+    if find_package_dir_at(project_root, name)?.is_some() {
+        return Ok(true);
     }
 
+    let base = name.rsplit('/').next().unwrap_or(name);
     let srcs = project_root.join(SRCS_DIR);
     if srcs.is_dir() {
-        for entry in std::fs::read_dir(&srcs).with_context(|| format!("读取 {} 失败", srcs.display()))? {
-            let entry = entry?;
-            let pkg_root = entry.path().join("package");
+        let target_dirs: Vec<PathBuf> = if let Some(t) = owbm_target.filter(|s| !s.is_empty()) {
+            let p = srcs.join(t);
+            if p.is_dir() { vec![p] } else { Vec::new() }
+        } else {
+            std::fs::read_dir(&srcs)
+                .with_context(|| format!("读取 {} 失败", srcs.display()))?
+                .filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| p.is_dir())
+                .collect()
+        };
+
+        for tdir in target_dirs {
+            let pkg_root = tdir.join("package");
             if !pkg_root.is_dir() {
                 continue;
             }
@@ -134,9 +141,17 @@ fn package_exists(project_root: &Path, name: &str) -> Result<bool> {
 }
 
 pub fn sync_check(project_root: &Path, packagelist: &Path) -> Result<Vec<String>> {
+    sync_check_for_target(project_root, None, packagelist)
+}
+
+pub fn sync_check_for_target(
+    project_root: &Path,
+    owbm_target: Option<&str>,
+    packagelist: &Path,
+) -> Result<Vec<String>> {
     let mut missing = Vec::new();
     for name in read_packagelist(packagelist)? {
-        if !package_exists(project_root, &name)? {
+        if !package_exists_for_target(project_root, owbm_target, &name)? {
             missing.push(name);
         }
     }
@@ -366,6 +381,98 @@ pub fn append_feed_entry_at(
     Ok(path)
 }
 
+pub fn remove_feed_entry_at(root: &Path, name: &str) -> Result<bool> {
+    let name = name.trim();
+    if name.is_empty() {
+        anyhow::bail!("包源名称不能为空");
+    }
+    let Some(path) = feed_config_path_at(root) else {
+        return Ok(false);
+    };
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("读取 {} 失败", path.display()))?;
+    let mut removed = false;
+    let mut kept = Vec::new();
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        let is_match = if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            parts.len() >= 3 && parts[1] == name
+        } else {
+            false
+        };
+        if is_match {
+            removed = true;
+        } else {
+            kept.push(raw);
+        }
+    }
+    if removed {
+        let mut out = kept.join("\n");
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        fs::write(&path, out).with_context(|| format!("写入 {} 失败", path.display()))?;
+    }
+    Ok(removed)
+}
+
+/// Fast deterministic directory comparison (skipping `.git`), returning true when
+/// `src` and `dst` differ in file layout, symlinks, file sizes, or file bytes.
+pub fn dirs_content_differs_skip_git(src: &Path, dst: &Path) -> bool {
+    use std::collections::BTreeMap;
+
+    fn collect(root: &Path) -> Option<BTreeMap<PathBuf, (u8, u64, PathBuf)>> {
+        let mut map = BTreeMap::new();
+        for entry in WalkDir::new(root)
+            .into_iter()
+            .filter_entry(|e| e.file_name() != ".git")
+        {
+            let Ok(entry) = entry else { return None; };
+            let path = entry.path();
+            let Ok(rel) = path.strip_prefix(root) else { continue; };
+            if rel.as_os_str().is_empty() {
+                continue;
+            }
+            let ft = entry.file_type();
+            if ft.is_symlink() {
+                map.insert(rel.to_path_buf(), (2, 0, path.to_path_buf()));
+            } else if ft.is_file() {
+                let len = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                map.insert(rel.to_path_buf(), (1, len, path.to_path_buf()));
+            }
+        }
+        Some(map)
+    }
+
+    let (Some(src_map), Some(dst_map)) = (collect(src), collect(dst)) else {
+        return true;
+    };
+    if src_map.len() != dst_map.len() {
+        return true;
+    }
+    for (rel, (s_kind, s_len, s_path)) in &src_map {
+        let Some((d_kind, d_len, d_path)) = dst_map.get(rel) else {
+            return true;
+        };
+        if s_kind != d_kind || s_len != d_len {
+            return true;
+        }
+        if *s_kind == 2 {
+            if fs::read_link(s_path).ok() != fs::read_link(d_path).ok() {
+                return true;
+            }
+        } else if *s_kind == 1 {
+            let Ok(sb) = fs::read(s_path) else { return true; };
+            let Ok(db) = fs::read(d_path) else { return true; };
+            if sb != db {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn git_cmd_output(dir: &Path, args: &[&str]) -> Option<String> {
     process::Command::new("git")
         .arg("-C")
@@ -498,6 +605,8 @@ pub fn remove_packagelist_line(text: &str, line_idx: usize) -> String {
 pub fn set_package_in_packagelist(text: &str, pkg: &str, enable: bool) -> String {
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
     let mut found = false;
+
+    // Pass 1: exact entry match (e.g. "openclash" or "netpath/openwrt")
     for line in &mut lines {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix('#') {
@@ -516,6 +625,30 @@ pub fn set_package_in_packagelist(text: &str, pkg: &str, enable: bool) -> String
             break;
         }
     }
+
+    // Pass 2: sub-path / prefix match (e.g. toggling feed "netpath" toggles "# netpath/openwrt" <-> "netpath/openwrt")
+    if !found {
+        for line in &mut lines {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix('#') {
+                let cand = rest.trim();
+                if pkg_entry_matches(cand, pkg) {
+                    if enable {
+                        *line = cand.to_string();
+                    }
+                    found = true;
+                    break;
+                }
+            } else if pkg_entry_matches(trimmed, pkg) {
+                if !enable {
+                    *line = format!("# {}", trimmed);
+                }
+                found = true;
+                break;
+            }
+        }
+    }
+
     if !found && enable {
         lines.push(pkg.to_string());
     }
@@ -624,9 +757,7 @@ fn inspect_feed_dir(
     let installed_path = custom_dir.join(&name);
     let installed_in_custom = installed_path.is_dir();
     let custom_outdated = if dir_exists && installed_in_custom {
-        let (src_mtime, _) = dir_latest_mtime_and_count(dir);
-        let (dst_mtime, _) = dir_latest_mtime_and_count(&installed_path);
-        src_mtime > dst_mtime
+        dirs_content_differs_skip_git(dir, &installed_path)
     } else {
         false
     };
@@ -656,6 +787,18 @@ fn inspect_feed_dir(
 }
 
 pub fn check_feed_update(info: &FeedStatusInfo) -> FeedUpdateCheck {
+    check_feed_update_with_env(info, None)
+}
+
+pub fn check_feed_update_at(root: &Path, info: &FeedStatusInfo) -> FeedUpdateCheck {
+    let build_env = crate::shell_env::resolve_build_env_for_workspace(root, false);
+    check_feed_update_with_env(info, Some(&build_env))
+}
+
+fn check_feed_update_with_env(
+    info: &FeedStatusInfo,
+    build_env: Option<&crate::shell_env::ResolvedBuildEnv>,
+) -> FeedUpdateCheck {
     if !info.dir_exists {
         return FeedUpdateCheck::NotDownloaded;
     }
@@ -695,21 +838,26 @@ pub fn check_feed_update(info: &FeedStatusInfo) -> FeedUpdateCheck {
         "HEAD".to_string()
     };
 
-    let output = process::Command::new("git")
-        .args([
+    let run_ls_remote = |target_ref: &str| {
+        let mut cmd = process::Command::new("git");
+        if let Some(env) = build_env {
+            crate::shell_env::apply_build_env_to_command(&mut cmd, env);
+        }
+        cmd.args([
             "-c",
             "http.lowSpeedLimit=100",
             "-c",
             "http.lowSpeedTime=12",
             "ls-remote",
             url,
-            &query_ref,
+            target_ref,
         ])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=10")
-        .output();
+        .output()
+    };
 
-    let output = match output {
+    let output = match run_ls_remote(&query_ref) {
         Ok(o) => o,
         Err(e) => return FeedUpdateCheck::Error(format!("执行 git ls-remote 失败: {e}")),
     };
@@ -744,18 +892,7 @@ pub fn check_feed_update(info: &FeedStatusInfo) -> FeedUpdateCheck {
 
     if remote_commit.is_empty() {
         // Fallback to remote HEAD if branch wasn't found by exact ref
-        let fallback = process::Command::new("git")
-            .args([
-                "-c",
-                "http.lowSpeedLimit=100",
-                "-c",
-                "http.lowSpeedTime=12",
-                "ls-remote",
-                url,
-                "HEAD",
-            ])
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output();
+        let fallback = run_ls_remote("HEAD");
         if let Ok(o) = fallback {
             if o.status.success() {
                 if let Some(sha) = String::from_utf8_lossy(&o.stdout)
@@ -862,32 +999,53 @@ pub fn sync_single_feed_at(
     }
 
     let branch = detect_remote_branch(&feed_dir, entry.revision.as_deref())?;
-    let (fetch_ok, fetch_out) = run_git(&["fetch", "origin", "--prune", &branch], Some(&feed_dir))?;
+    let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+    let (fetch_ok, fetch_out) = run_git(&["fetch", "--depth", "1", "origin", &refspec], Some(&feed_dir))?;
     if !fetch_out.trim().is_empty() {
         on_line(fetch_out.trim_end());
     }
-    if !fetch_ok {
-        let (fetch2_ok, fetch2_out) = run_git(&["fetch", "origin", "--prune"], Some(&feed_dir))?;
+    let fetched_branch_ref = if fetch_ok {
+        true
+    } else {
+        // Might be a tag or raw commit SHA; try direct fetch
+        let (fetch2_ok, fetch2_out) = run_git(&["fetch", "--depth", "1", "origin", &branch], Some(&feed_dir))?;
         if !fetch2_out.trim().is_empty() {
             on_line(fetch2_out.trim_end());
         }
         if !fetch2_ok {
-            anyhow::bail!("git fetch 失败: {}", entry.feed_name);
+            let (fetch3_ok, fetch3_out) = run_git(&["fetch", "origin", "--prune"], Some(&feed_dir))?;
+            if !fetch3_out.trim().is_empty() {
+                on_line(fetch3_out.trim_end());
+            }
+            if !fetch3_ok {
+                anyhow::bail!("git fetch 失败: {}", entry.feed_name);
+            }
         }
-    }
+        false
+    };
 
-    let reset_target = format!("origin/{branch}");
-    let (reset_ok, reset_out) = run_git(&["reset", "--hard", &reset_target], Some(&feed_dir))?;
-    if !reset_out.trim().is_empty() {
-        on_line(reset_out.trim_end());
-    }
-    if !reset_ok {
-        let (fh_ok, fh_out) = run_git(&["reset", "--hard", "FETCH_HEAD"], Some(&feed_dir))?;
+    if fetched_branch_ref {
+        let reset_target = format!("origin/{branch}");
+        let (co_ok, co_out) = run_git(&["checkout", "-B", &branch, &reset_target], Some(&feed_dir))?;
+        if !co_out.trim().is_empty() {
+            on_line(co_out.trim_end());
+        }
+        if !co_ok {
+            anyhow::bail!("切换分支 {} 失败: {}", branch, entry.feed_name);
+        }
+    } else {
+        let (fh_ok, fh_out) = run_git(&["checkout", "--force", "--detach", "FETCH_HEAD"], Some(&feed_dir))?;
         if !fh_out.trim().is_empty() {
             on_line(fh_out.trim_end());
         }
         if !fh_ok {
-            anyhow::bail!("git reset 失败: {}", entry.feed_name);
+            let (rs_ok, rs_out) = run_git(&["reset", "--hard", "FETCH_HEAD"], Some(&feed_dir))?;
+            if !rs_out.trim().is_empty() {
+                on_line(rs_out.trim_end());
+            }
+            if !rs_ok {
+                anyhow::bail!("git reset 失败: {}", entry.feed_name);
+            }
         }
     }
     let short = git_cmd_output(&feed_dir, &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
@@ -1038,7 +1196,7 @@ pub fn list_installed_custom_packages(
         let source_path = find_package_dir_at(root, &name).ok().flatten();
         let outdated = source_path
             .as_ref()
-            .map(|sp| dir_latest_mtime_and_count(sp).0 > mtime_secs)
+            .map(|sp| dirs_content_differs_skip_git(sp, &path))
             .unwrap_or(false);
         let source_in_packages = source_path.map(|sp| {
             sp.strip_prefix(&packages_root)
@@ -1183,6 +1341,48 @@ mod tests {
         assert_eq!(installed[0].name, "demo-pkg");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_subpath_toggle_nested_sync_check_and_content_diff() {
+        // 1. Sub-path toggle preserves netpath/openwrt instead of appending duplicate "netpath"
+        let text = "# netpath/openwrt\nopenclash\n";
+        let enabled = set_package_in_packagelist(text, "netpath", true);
+        assert!(enabled.lines().any(|l| l.trim() == "netpath/openwrt"));
+        assert!(!enabled.lines().any(|l| l.trim() == "netpath"));
+        let disabled = set_package_in_packagelist(&enabled, "netpath", false);
+        assert!(disabled.lines().any(|l| l.trim() == "# netpath/openwrt"));
+
+        // 2. Nested package inside multi-package repo is found by sync_check_for_target
+        let ws = temp_dir_for_test("nested-sync-check");
+        fs::create_dir_all(ws.join("packages/small/v2ray-geodata")).unwrap();
+        fs::write(ws.join("packages/small/v2ray-geodata/Makefile"), "PKG:=v2ray\n").unwrap();
+        let pl = ws.join("packagelist.txt");
+        fs::write(&pl, "v2ray-geodata\nnonexistent-pkg\n").unwrap();
+        let missing = sync_check_for_target(&ws, Some("immortal"), &pl).unwrap();
+        assert_eq!(missing, vec!["nonexistent-pkg".to_string()]);
+
+        // 3. Content diff ignores .git and detects actual file changes (not false mtime noise)
+        let src = ws.join("packages/demo");
+        let dst = ws.join("srcs/immortal/package/custom/demo");
+        fs::create_dir_all(src.join(".git")).unwrap();
+        fs::write(src.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(src.join("Makefile"), "PKG_VERSION:=1\n").unwrap();
+        copy_dir_skip_git(&src, &dst).unwrap();
+        assert!(!dirs_content_differs_skip_git(&src, &dst));
+
+        fs::write(src.join("Makefile"), "PKG_VERSION:=2\n").unwrap();
+        assert!(dirs_content_differs_skip_git(&src, &dst));
+
+        // 4. remove_feed_entry_at removes only matching src-git entry cleanly
+        append_feed_entry_at(&ws, "src-git", "demo", "https://example.com/demo.git", Some("main")).unwrap();
+        append_feed_entry_at(&ws, "src-git", "keep", "https://example.com/keep.git", None).unwrap();
+        assert!(remove_feed_entry_at(&ws, "demo").unwrap());
+        let left = parse_feed_entries_at(&ws).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].feed_name, "keep");
+
+        let _ = fs::remove_dir_all(&ws);
     }
 
     // OWBM_TEST_APPEND_POINT

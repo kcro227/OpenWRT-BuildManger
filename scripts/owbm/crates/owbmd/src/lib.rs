@@ -7,6 +7,7 @@ pub mod ws_events;
 pub mod ws_pty;
 
 use axum::{
+    extract::DefaultBodyLimit,
     middleware,
     routing::{delete, get, post, put},
     Router,
@@ -42,11 +43,17 @@ use crate::state::AppState;
         routes::workspace::delete_source_target,
         routes::workspace::select_source_target,
         routes::workspace::export_source_targets,
+        routes::workspace::download_export_archive,
+        routes::workspace::preview_import_source_targets,
+        routes::workspace::upload_preview_import_source_targets,
         routes::workspace::import_source_targets,
         routes::workspace::get_platforms,
         routes::workspace::post_platform_use,
         routes::workspace::post_platform_save,
         routes::workspace::post_platform_load,
+        routes::workspace::post_preview_dotconfig,
+        routes::workspace::post_import_dotconfig,
+        routes::workspace::get_export_dotconfig,
         routes::workspace::get_artifacts,
         routes::workspace::download_artifact,
         routes::tasks::get_build_stages,
@@ -79,6 +86,7 @@ use crate::state::AppState;
         routes::packages::get_package_feeds,
         routes::packages::post_package_feed,
         routes::packages::put_package_feeds_raw,
+        routes::packages::delete_package_feed,
         routes::packages::post_check_feed_updates,
         routes::packages::post_sync_feeds,
         routes::packages::get_package_list,
@@ -112,7 +120,16 @@ use crate::state::AppState;
         SourceTargetsResponse,
         CreateSourceTargetRequest,
         ExportImportRequest,
+        FeedsConflictModeDto,
+        TargetConflictModeDto,
+        ImportTargetPreviewDto,
+        ImportPreviewResponse,
+        ImportTargetsRequest,
         ExportManifestDto,
+        DotConfigPreviewRequest,
+        DotConfigPreviewResponse,
+        ImportDotConfigRequest,
+        ImportDotConfigResponse,
         SimpleOkResponse,
         PlatformDto,
         PlatformsResponse,
@@ -209,6 +226,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(routes::workspace::export_source_targets),
         )
         .route(
+            "/source-targets/export/archive",
+            get(routes::workspace::download_export_archive),
+        )
+        .route(
+            "/source-targets/import/preview",
+            post(routes::workspace::preview_import_source_targets),
+        )
+        .route(
+            "/source-targets/import/upload-preview",
+            post(routes::workspace::upload_preview_import_source_targets)
+                .layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route(
             "/source-targets/import",
             post(routes::workspace::import_source_targets),
         )
@@ -216,6 +246,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/platforms/use", post(routes::workspace::post_platform_use))
         .route("/platforms/save", post(routes::workspace::post_platform_save))
         .route("/platforms/load", post(routes::workspace::post_platform_load))
+        .route(
+            "/platforms/config/preview",
+            post(routes::workspace::post_preview_dotconfig),
+        )
+        .route(
+            "/platforms/config/import",
+            post(routes::workspace::post_import_dotconfig),
+        )
+        .route(
+            "/platforms/config/export",
+            get(routes::workspace::get_export_dotconfig),
+        )
         .route("/artifacts", get(routes::workspace::get_artifacts))
         .route(
             "/artifacts/{id}/download",
@@ -295,6 +337,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/packages/feeds/raw",
             put(routes::packages::put_package_feeds_raw),
+        )
+        .route(
+            "/packages/feeds/{name}",
+            delete(routes::packages::delete_package_feed),
         )
         .route(
             "/packages/feeds/check-updates",

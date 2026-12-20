@@ -223,15 +223,85 @@ pub fn target_remove(name: &str) -> Result<()> {
 
 pub fn export_targets(output: &str) -> Result<()> {
     let root = cwd()?;
-    let _ = targets::export_targets_at(&root, Path::new(output))?;
-    println!("{}", format!("已导出自定义配置到 {}", output).green());
+    let (resolved, manifest) = owbm_core::backup::export_backup_at(&root, output)?;
+    println!(
+        "{}",
+        format!(
+            "已导出 {} 个源码目标配置到 {}",
+            manifest.targets.len(),
+            resolved.display()
+        )
+        .green()
+    );
     Ok(())
 }
 
-pub fn import_targets(input: &str) -> Result<()> {
+pub fn import_targets_ex(
+    input: &str,
+    targets_filter: &[String],
+    skip_feeds: bool,
+    merge_feeds: bool,
+    conflict: &str,
+    dry_run: bool,
+) -> Result<()> {
     let root = cwd()?;
-    let _ = targets::import_targets_at(&root, Path::new(input))?;
-    println!("{}", format!("已从 {} 导入自定义配置。", input).green());
+    if dry_run {
+        let prev = owbm_core::backup::preview_import_from_path(&root, input)?;
+        println!(
+            "{}",
+            format!(
+                "备份预览 [{}] {} (manifest v{})",
+                prev.source_kind, prev.resolved_path, prev.version
+            )
+            .cyan()
+        );
+        println!(
+            "  feeds.config: {} 个包源（新增 {} 个，与本地{}）",
+            prev.feeds_count,
+            prev.new_feeds_count,
+            if prev.feeds_differs { "存在差异" } else { "一致" }
+        );
+        for t in &prev.targets {
+            let status = if t.exists_locally { "已存在(冲突)" } else { "新目标" };
+            println!(
+                "  - {} [{}] | 存档平台: {} | 脚本: {} | 补丁: {}",
+                t.name,
+                status,
+                if t.archived_platforms.is_empty() {
+                    "无".to_string()
+                } else {
+                    t.archived_platforms.join(", ")
+                },
+                t.custom_scripts.len(),
+                t.patch_count
+            );
+        }
+        return Ok(());
+    }
+
+    let target_conflict = match conflict.trim().to_ascii_lowercase().as_str() {
+        "overwrite" => owbm_core::backup::TargetConflictMode::Overwrite,
+        "merge" => owbm_core::backup::TargetConflictMode::Merge,
+        "skip" => owbm_core::backup::TargetConflictMode::Skip,
+        other => anyhow::bail!("无效的 --conflict 参数 '{}'（可选：overwrite | merge | skip）", other),
+    };
+    let opts = owbm_core::backup::ImportOptions {
+        targets: if targets_filter.is_empty() {
+            None
+        } else {
+            Some(targets_filter.to_vec())
+        },
+        import_feeds: !skip_feeds,
+        feeds_mode: if merge_feeds {
+            owbm_core::backup::FeedsConflictMode::Merge
+        } else {
+            owbm_core::backup::FeedsConflictMode::Overwrite
+        },
+        target_conflict,
+        select_target: None,
+    };
+    let summary = owbm_core::backup::import_backup_with_options(&root, input, &opts)?;
+    println!("{}", summary.message.green());
     Ok(())
 }
 
@@ -860,34 +930,38 @@ pub fn run_custom_script(name: &str, extra_args: &[String]) -> Result<()> {
     if !cus_dir.exists() {
         anyhow::bail!("自定义脚本目录不存在: {}", cus_dir.display());
     }
-    let mut matches = Vec::new();
-    for entry in fs::read_dir(&cus_dir)? {
-        let entry = entry?;
-        let fname = entry.file_name().to_string_lossy().to_string();
-        if let Some(pos) = fname.find('_') {
-            let rest = &fname[pos + 1..];
-            let base = rest.split('.').next().unwrap_or(rest);
-            if base == name || rest == name {
-                matches.push((fname, entry.path()));
+    for msg in owbm_core::pipeline::heal_stale_wsl_drvfs_mounts() {
+        eprintln!("{}", msg.yellow());
+    }
+    let Some(script) = owbm_core::pipeline::find_custom_script(&root, &target, name) else {
+        anyhow::bail!("未找到脚本 '{}' 在目录 {}", name, cus_dir.display());
+    };
+    owbm_core::pipeline::ensure_script_executable(&script.path);
+    if let Ok(content) = fs::read_to_string(&script.path) {
+        if content.contains('\r') {
+            let clean = owbm_core::pipeline::normalize_script_newlines(&content);
+            if fs::write(&script.path, clean).is_ok() {
+                eprintln!(
+                    "{}",
+                    format!("[fix] 检测到脚本 {} 包含 Windows CRLF 换行符，已自动转换为 LF", script.file_name).yellow()
+                );
             }
         }
     }
-    if matches.is_empty() {
-        anyhow::bail!("未找到脚本 '{}' 在目录 {}", name, cus_dir.display());
-    }
-    let (script_name, script_path) = &matches[0];
-    let interpreter = script_name.split('_').next().unwrap_or("bash");
     println!(
         "{}",
-        format!("执行自定义脚本: {} (解释器: {})", script_name, interpreter).cyan()
+        format!(
+            "执行自定义脚本: {} (解释器: {})",
+            script.file_name, script.interpreter
+        )
+        .cyan()
     );
-    let status = Command::new(interpreter)
-        .arg(script_path)
-        .args(extra_args)
-        .status()
-        .context("执行脚本失败")?;
+    let mut cmd = Command::new(&script.interpreter);
+    cmd.arg(&script.path).args(extra_args);
+    owbm_core::shell_env::apply_sanitized_current_path(&mut cmd, Some(&root));
+    let status = cmd.status().context("执行脚本失败")?;
     if !status.success() {
-        anyhow::bail!("脚本 '{}' 执行失败", script_name);
+        anyhow::bail!("脚本 '{}' 执行失败", script.file_name);
     }
     Ok(())
 }

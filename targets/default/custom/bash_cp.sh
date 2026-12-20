@@ -127,6 +127,28 @@ get_dest_base() {
     fi
 }
 
+# 9.5 辅助函数：WSL 下校验并自动修复 /mnt/<盘符> 挂载点（处理 USB 盘重连/休眠唤醒或未挂载盘符）
+ensure_wsl_mnt_ready() {
+    local target_path="$1"
+    if [[ "$target_path" =~ ^/mnt/([a-zA-Z])(/|$) ]]; then
+        local drive_lower="${BASH_REMATCH[1],,}"
+        local drive_upper="${BASH_REMATCH[1]^^}"
+        local mnt_point="/mnt/${drive_lower}"
+        if ! stat "$mnt_point" >/dev/null 2>&1; then
+            echo -e "${YELLOW}  警告：WSL 盘符挂载点 ${mnt_point} 不可访问（可能因 USB 硬盘重连、休眠唤醒或未挂载），尝试自动重挂 ${drive_upper}:\\ ...${RESET}" >&2
+            sudo -n umount -l "$mnt_point" 2>/dev/null || true
+            sudo -n mkdir -p "$mnt_point" 2>/dev/null || true
+            if sudo -n mount -t drvfs "${drive_upper}:\\" "$mnt_point" -o "uid=$(id -u),gid=$(id -g),noatime" 2>/dev/null && stat "$mnt_point" >/dev/null 2>&1; then
+                echo -e "${GREEN}  已自动重新挂载 ${drive_upper}:\\ -> ${mnt_point}${RESET}"
+            else
+                echo -e "${RED}  错误：无法访问或重挂 ${mnt_point}（请确认 Windows 下 ${drive_upper}: 盘在线，或手动执行：sudo umount -l ${mnt_point} && sudo mount -t drvfs '${drive_upper}:\\' ${mnt_point} -o uid=\$(id -u),gid=\$(id -g)）${RESET}" >&2
+                return 1
+            fi
+        fi
+    fi
+    return 0
+}
+
 # 10. 复制所有匹配型号映射的固件（未匹配的固件跳过，但不导致脚本退出）
 COPIED=0
 for file in "${!UNIQUE[@]}"; do
@@ -144,12 +166,16 @@ for file in "${!UNIQUE[@]}"; do
     echo -e "  ${BLUE}目标基础路径:${RESET} $dest_base"
     echo -e "  ${BLUE}目标目录:${RESET} $dest_dir"
 
+    if ! ensure_wsl_mnt_ready "$dest_base"; then
+        continue
+    fi
+
     if ! mkdir -p "$dest_dir"; then
         echo -e "${RED}  错误：无法创建目录 $dest_dir${RESET}" >&2
         continue
     fi
 
-    if cp "$file" "$dest_dir/"; then
+    if cp -f --no-preserve=mode,ownership "$file" "$dest_dir/"; then
         echo -e "  ${GREEN}成功:$(basename "$file") -> $dest_dir/${RESET}"
         COPIED=$((COPIED + 1))
     else

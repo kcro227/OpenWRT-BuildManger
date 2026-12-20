@@ -207,11 +207,123 @@ pub struct ExportImportRequest {
     pub path: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedsConflictModeDto {
+    Merge,
+    Overwrite,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetConflictModeDto {
+    Overwrite,
+    Merge,
+    Skip,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
+pub struct ImportTargetPreviewDto {
+    pub name: String,
+    pub exists_locally: bool,
+    pub has_source_json: bool,
+    pub source_url: String,
+    pub source_revision: String,
+    pub archived_platforms: Vec<String>,
+    pub custom_scripts: Vec<String>,
+    pub has_pipelines: bool,
+    pub patch_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
+pub struct ImportPreviewResponse {
+    pub version: u32,
+    pub source_kind: String,
+    pub resolved_path: String,
+    pub upload_id: Option<String>,
+    pub has_feeds_config: bool,
+    pub feeds_count: usize,
+    pub new_feeds_count: usize,
+    pub feeds_differs: bool,
+    pub targets: Vec<ImportTargetPreviewDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
+pub struct ImportTargetsRequest {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub upload_id: Option<String>,
+    #[serde(default)]
+    pub targets: Option<Vec<String>>,
+    #[serde(default = "default_true_opt")]
+    pub import_feeds: bool,
+    #[serde(default)]
+    pub feeds_mode: Option<FeedsConflictModeDto>,
+    #[serde(default)]
+    pub target_conflict: Option<TargetConflictModeDto>,
+    #[serde(default)]
+    pub select_target: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
 pub struct ExportManifestDto {
     pub version: u32,
     pub package_config: String,
     pub targets: Vec<String>,
+    #[serde(default)]
+    pub skipped_targets: Vec<String>,
+    #[serde(default)]
+    pub feeds_imported: bool,
+    #[serde(default)]
+    pub feeds_added_count: usize,
+    #[serde(default)]
+    pub normalized_scripts: usize,
+    #[serde(default)]
+    pub selected_target: Option<String>,
+    #[serde(default)]
+    pub resolved_path: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
+pub struct DotConfigPreviewRequest {
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
+pub struct DotConfigPreviewResponse {
+    pub line_count: usize,
+    pub enabled_y_count: usize,
+    pub module_m_count: usize,
+    pub detected_platform: Option<String>,
+    pub current_owbm_target: String,
+    pub current_platform: Option<String>,
+    pub archive_exists: bool,
+    pub is_valid_config: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
+pub struct ImportDotConfigRequest {
+    pub content: String,
+    #[serde(default)]
+    pub target_platform: Option<String>,
+    #[serde(default = "default_true_opt")]
+    pub apply_to_src: bool,
+    #[serde(default = "default_true_opt")]
+    pub save_archive: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]
+pub struct ImportDotConfigResponse {
+    pub ok: bool,
+    pub owbm_target: String,
+    pub platform: String,
+    pub applied_to_src: bool,
+    pub saved_archive: bool,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema, JsonSchema)]

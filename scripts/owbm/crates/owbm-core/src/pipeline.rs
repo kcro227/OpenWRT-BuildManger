@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -456,6 +456,151 @@ pub fn validate_script_filename(name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
+pub fn normalize_script_newlines(content: &str) -> String {
+    if !content.contains('\r') {
+        return content.to_string();
+    }
+    content.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+pub fn ensure_script_executable(path: &Path) {
+    if let Ok(md) = fs::metadata(path) {
+        let mode = md.permissions().mode();
+        if mode & 0o111 == 0 {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode((mode & 0o777) | 0o755));
+        }
+    }
+}
+
+pub fn parse_wsl_drvfs_mounts(proc_mounts: &str) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in proc_mounts.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(_dev) = parts.next() else { continue };
+        let Some(mnt) = parts.next() else { continue };
+        let Some(fstype) = parts.next() else { continue };
+        let Some(opts) = parts.next() else { continue };
+        if fstype != "9p" || !opts.contains("aname=drvfs") {
+            continue;
+        }
+        let Some(rest) = mnt.strip_prefix("/mnt/") else {
+            continue;
+        };
+        if rest.len() != 1 {
+            continue;
+        }
+        let ch = rest.as_bytes()[0];
+        if !ch.is_ascii_alphabetic() {
+            continue;
+        }
+        let mount_path = PathBuf::from(mnt);
+        if seen.insert(mount_path.clone()) {
+            let drive = format!("{}:\\", (ch as char).to_ascii_uppercase());
+            out.push((drive, mount_path));
+        }
+    }
+    out
+}
+
+/// Detect stale WSL2 9p/drvfs mounts under `/mnt/<drive>` (common after USB drive
+/// reconnects or Windows sleep/wake, where `stat()` returns `EINVAL`/`ESTALE` and
+/// causes Ubuntu 26.04 `uutils mkdir -p` to fail with a misleading `Already exists`).
+/// Attempts non-interactive remount via `sudo -n` preserving the caller's uid/gid.
+pub fn heal_stale_wsl_drvfs_mounts() -> Vec<String> {
+    let Ok(mounts_text) = fs::read_to_string("/proc/mounts") else {
+        return Vec::new();
+    };
+    let mounts = parse_wsl_drvfs_mounts(&mounts_text);
+    if mounts.is_empty() {
+        return Vec::new();
+    }
+    let (uid, gid) = fs::metadata("/proc/self")
+        .map(|m| (m.uid(), m.gid()))
+        .unwrap_or((1000, 1000));
+
+    let mut messages = Vec::new();
+    for (drive, mount_point) in mounts {
+        let Err(err) = fs::metadata(&mount_point) else {
+            continue;
+        };
+        // 22=EINVAL, 116=ESTALE, 5=EIO, 107=ENOTCONN, 13=EACCES
+        if !matches!(err.raw_os_error(), Some(22 | 116 | 5 | 107 | 13)) {
+            continue;
+        }
+        let _ = Command::new("sudo")
+            .args(["-n", "umount", "-l"])
+            .arg(&mount_point)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+
+        let opts = format!("uid={uid},gid={gid},noatime");
+        let remount = Command::new("sudo")
+            .args(["-n", "mount", "-t", "drvfs", &drive])
+            .arg(&mount_point)
+            .args(["-o", &opts])
+            .stdin(Stdio::null())
+            .output();
+
+        if fs::metadata(&mount_point).is_ok() {
+            messages.push(format!(
+                "[wsl] 检测到 Windows 盘符挂载点 {} 已失效（{}，常见于 USB 硬盘重连或休眠唤醒），已自动重新挂载 {} -> {}",
+                mount_point.display(),
+                err,
+                drive,
+                mount_point.display()
+            ));
+        } else {
+            let detail = remount
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| err.to_string());
+            messages.push(format!(
+                "[wsl] 警告：Windows 盘符挂载点 {} 已失效（{}），自动重挂失败（{}）。可在 WSL 终端执行：sudo umount -l {} && sudo mount -t drvfs '{}' {} -o {}",
+                mount_point.display(),
+                err,
+                detail,
+                mount_point.display(),
+                drive,
+                mount_point.display(),
+                opts
+            ));
+        }
+    }
+    messages
+}
+
+pub fn find_custom_script(root: &Path, owbm_target: &str, query: &str) -> Option<CustomScriptInfo> {
+    let q = query.trim();
+    if q.is_empty() {
+        return None;
+    }
+    let scripts = list_custom_scripts(root, owbm_target);
+    if let Some(hit) = scripts.iter().find(|s| s.file_name == q) {
+        return Some(hit.clone());
+    }
+    if let Some(hit) = scripts.iter().find(|s| s.short_name == q) {
+        return Some(hit.clone());
+    }
+    if let Some(hit) = scripts.iter().find(|s| {
+        s.file_name
+            .rsplit_once('.')
+            .map(|(stem, _)| stem == q)
+            .unwrap_or(false)
+    }) {
+        return Some(hit.clone());
+    }
+    scripts.into_iter().find(|s| {
+        s.file_name.split_once('_').is_some_and(|(_, rest)| {
+            let base = rest.split('.').next().unwrap_or(rest);
+            base == q || rest == q
+        })
+    })
+}
+
 pub fn save_custom_script(
     root: &Path,
     owbm_target: &str,
@@ -466,8 +611,10 @@ pub fn save_custom_script(
     let dir = custom_scripts_dir(root, owbm_target);
     fs::create_dir_all(&dir).with_context(|| format!("创建 {} 失败", dir.display()))?;
     let path = dir.join(&safe);
-    fs::write(&path, content).with_context(|| format!("写入 {} 失败", path.display()))?;
-    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
+    let normalized = normalize_script_newlines(content);
+    fs::write(&path, normalized).with_context(|| format!("写入 {} 失败", path.display()))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("设置脚本可执行权限 (0755) 失败: {}", path.display()))?;
     Ok(path)
 }
 
@@ -937,12 +1084,25 @@ pub fn execute_single_step(
             Ok(code)
         }
         StepKind::CustomScript { script, args } => {
+            for msg in heal_stale_wsl_drvfs_mounts() {
+                emit_line(&msg);
+            }
             let dir = custom_scripts_dir(root, &env_ctx.owbm_target);
             let script_path = dir.join(script);
             if !script_path.is_file() {
                 anyhow::bail!("自定义脚本不存在：{}", script_path.display());
             }
-            let content = fs::read_to_string(&script_path).unwrap_or_default();
+            ensure_script_executable(&script_path);
+            let mut content = fs::read_to_string(&script_path).unwrap_or_default();
+            if content.contains('\r') {
+                content = normalize_script_newlines(&content);
+                if fs::write(&script_path, &content).is_ok() {
+                    emit_line(&format!(
+                        "[fix] 检测到脚本 {} 包含 Windows CRLF 换行符，已自动转换为 LF",
+                        script
+                    ));
+                }
+            }
             let interp = detect_interpreter(script, content.lines().next());
             let mut cmd = Command::new(&interp);
             cmd.arg(&script_path)
@@ -953,6 +1113,9 @@ pub fn execute_single_step(
             run_child_streaming(cmd, active_pid, emit, log_file)
         }
         StepKind::Shell { command, workdir } => {
+            for msg in heal_stale_wsl_drvfs_mounts() {
+                emit_line(&msg);
+            }
             let cwd = match workdir {
                 StepWorkdir::ProjectRoot => root.to_path_buf(),
                 StepWorkdir::SrcDir => env_ctx.src_dir.clone(),
@@ -961,12 +1124,13 @@ pub fn execute_single_step(
             if !cwd.is_dir() {
                 anyhow::bail!("执行目录不存在：{}", cwd.display());
             }
+            let clean_cmd = normalize_script_newlines(command);
             let mut cmd = Command::new("bash");
             cmd.arg("-c")
-                .arg(command)
+                .arg(&clean_cmd)
                 .current_dir(&cwd)
                 .env_clear().envs(&envs);
-            emit_line(&format!(">>> 在 {} 执行 Shell: {}", cwd.display(), command.lines().next().unwrap_or("")));
+            emit_line(&format!(">>> 在 {} 执行 Shell: {}", cwd.display(), clean_cmd.lines().next().unwrap_or("")));
             run_child_streaming(cmd, active_pid, emit, log_file)
         }
         StepKind::Build { args } => {
@@ -1469,6 +1633,44 @@ mod tests {
         );
         assert!(res2.success, "out2={}", out2.lock().unwrap());
         assert!(out2.lock().unwrap().contains("git pull --ff-only"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalizes_crlf_sets_exec_mode_and_parses_drvfs_mounts() {
+        let dir = temp_dir_for_test("pipe-perms-drvfs");
+        let saved = save_custom_script(
+            &dir,
+            "demo",
+            "set_lan.sh",
+            "#!/usr/bin/env bash\r\necho ok\r\n",
+        )
+        .unwrap();
+        let disk = fs::read_to_string(&saved).unwrap();
+        assert!(!disk.contains('\r'), "CRLF must be normalized to LF");
+        let mode = fs::metadata(&saved).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "script should be executable (0755)");
+
+        // find_custom_script resolves by exact filename, stem, and legacy underscore tail
+        assert_eq!(find_custom_script(&dir, "demo", "set_lan.sh").unwrap().interpreter, "bash");
+        assert_eq!(find_custom_script(&dir, "demo", "set_lan").unwrap().file_name, "set_lan.sh");
+        assert_eq!(find_custom_script(&dir, "demo", "lan").unwrap().file_name, "set_lan.sh");
+
+        let sample_mounts = "\
+none /mnt/wsl tmpfs rw,relatime 0 0\n\
+A:\\134 /mnt/a 9p rw,noatime,aname=drvfs;path=A:\\;uid=1000;gid=1000 0 0\n\
+B:\\134 /mnt/b 9p rw,noatime,aname=drvfs;path=B:\\;uid=1000;gid=1000 0 0\n\
+drivers /usr/lib/wsl/drivers 9p ro,aname=drivers 0 0\n\
+C:\\134 /mnt/c 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000;gid=1000 0 0\n";
+        let parsed = parse_wsl_drvfs_mounts(sample_mounts);
+        assert_eq!(
+            parsed,
+            vec![
+                ("A:\\".to_string(), PathBuf::from("/mnt/a")),
+                ("B:\\".to_string(), PathBuf::from("/mnt/b")),
+                ("C:\\".to_string(), PathBuf::from("/mnt/c")),
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
